@@ -21,6 +21,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
@@ -39,6 +40,9 @@ import com.leumas.launcher.data.settings.RowKind
 import com.leumas.launcher.data.settings.RowSize
 import com.leumas.launcher.ui.LauncherViewModel
 import com.leumas.launcher.ui.Overlay
+import coil3.imageDecoderEnabled
+import coil3.request.allowHardware
+import coil3.request.crossfade
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Before
@@ -73,6 +77,8 @@ class WholeAppTest {
             `when`(info.applicationInfo).thenReturn(ApplicationInfo().apply { packageName = component.packageName; category = kind })
             launcherApps.addActivity(Process.myUserHandle(), info)
         }
+        // The real loader, except that Robolectric's ImageDecoder can't read files; BitmapFactory can.
+        coil3.SingletonImageLoader.setUnsafe(app.newImageLoader(app).newBuilder().allowHardware(false).imageDecoderEnabled(false).crossfade(false).build())
         scenario = ActivityScenario.launch(MainActivity::class.java)
         scenario.onActivity { activity = it; vm = ViewModelProvider(it)[LauncherViewModel::class.java] }
         until { vm.state.value.ready && vm.state.value.apps.size == 3 }
@@ -108,6 +114,36 @@ class WholeAppTest {
 
     @Test @Config(qualifiers = "w932dp-h704dp-land-420dpi") fun `every screen opens, unfolded`() = tour("unfolded")
     @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `every screen opens, folded`() = tour("folded")
+
+    private fun settle() = repeat(15) { compose.waitForIdle(); shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(100) }
+
+    private fun picking(tag: String) {
+        fun app() = vm.state.value.apps.first { it.app.label == "Alpha Video" }
+        vm.menu(app())
+        if (System.getenv("LIVE") == "1") { vm.pickerQuery("Claude"); vm.findArt() }
+        until { vm.picker.value?.let { !it.loading } == true }
+        vm.pickerSource("Made for you"); compose.waitForIdle()
+        compose.onNodeWithText("Search the web").assertExists()
+        for (slot in com.leumas.launcher.data.db.ArtSlot.entries) {
+            vm.pickerSlot(slot); settle(); shoot("picker-${slot.name.lowercase()}-$tag")
+            // Drawn on the phone, so it's there with no signal and for an app nobody has heard of.
+            vm.pin(vm.picker.value!!.results.first { it.slot == slot && it.source == "Made for you" })
+            until { app().let { when (slot.name) { "GRID" -> it.grid; "HERO" -> it.hero; else -> it.logo } } != null }
+        }
+        vm.pickerSlot(com.leumas.launcher.data.db.ArtSlot.HERO)
+        settle()
+        compose.onNode(androidx.compose.ui.test.hasScrollToIndexAction() and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Search the web"))).performScrollToIndex(2)
+        settle(); shoot("picker-scrolled-$tag")
+        val before = app().logo
+        vm.webArt(true); compose.waitForIdle()
+        compose.onNodeWithText("Google Images").assertExists()
+        vm.pinFromWeb("data:image/svg+xml,%3Csvg viewBox='0 0 9 9'%3E%3Cpath d='M0 0h9v9H0z'/%3E%3C/svg%3E", com.leumas.launcher.data.db.ArtSlot.LOGO)
+        until { app().logo != before }
+        assertEquals(false, vm.picker.value!!.web)
+    }
+
+    @Test @Config(qualifiers = "w932dp-h704dp-land-420dpi") fun `artwork is picked, unfolded`() = picking("unfolded")
+    @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `artwork is picked, folded`() = picking("folded")
 
     @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `favourites and home choices are kept`() {
         val bravo = vm.state.value.apps.first { it.title == "Bravo Game" }

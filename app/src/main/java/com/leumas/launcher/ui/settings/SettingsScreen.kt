@@ -173,7 +173,7 @@ private fun TeamsSection(state: HomeState, vm: LauncherViewModel) = Section(
 
 @Composable
 private fun ArtSection(state: HomeState, system: SystemHooks, vm: LauncherViewModel) = Section(
-    "Artwork", "A free SteamGridDB key unlocks community posters, banners and logos. Without one, Steam, Wikimedia and store artwork are used.",
+    "Artwork", "A free SteamGridDB key unlocks community posters, banners and logos. Without one, Steam, Wikimedia, free logo libraries, Google Play and App Store artwork are used.",
 ) {
     val s = state.settings
     var key by remember(s.steamGridDbKey) { mutableStateOf(s.steamGridDbKey) }

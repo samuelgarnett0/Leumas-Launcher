@@ -172,6 +172,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         partners.map { it.second }.distinctUntilChanged().onEach { c.nuvio.match(it) }.launchIn(viewModelScope)
         // A group just put on the home screen has no listings yet.
         tvGroupsShown.drop(1).debounce(2_000).filter { it.isNotEmpty() }.onEach { c.liveTv.refreshGuide() }.launchIn(viewModelScope)
+        viewModelScope.launch { c.art.welcomeNewSources() }
         installed.debounce(400).onEach { c.art.resolveMissing(it) }.launchIn(viewModelScope)
     }
 
@@ -397,16 +398,22 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     // ---- art picker
 
     private var search: Job? = null
-    fun pickerSlot(slot: ArtSlot) = _picker.update { it?.copy(slot = slot) }
+    fun pickerSlot(slot: ArtSlot) = _picker.update { it?.copy(slot = slot, source = null) }
+    fun pickerSource(source: String?) = _picker.update { it?.copy(source = source) }
+    fun webArt(open: Boolean) = _picker.update { it?.copy(web = open) }
+    /** A picture held in the web search. */
+    fun pinFromWeb(url: String, slot: ArtSlot) { _picker.update { it?.copy(slot = slot, web = false) }; pinUrl(url) }
     fun pickerQuery(query: String) = _picker.update { it?.copy(query = query) }
 
     fun findArt() {
         val p = _picker.value ?: return
         search?.cancel()
-        _picker.update { it?.copy(loading = true, offline = false, results = emptyList()) }
+        _picker.update { it?.copy(loading = true, offline = false, results = emptyList(), source = null) }
         search = viewModelScope.launch {
             val found = try {
-                c.art.browse(p.query.ifBlank { p.app.title }, p.app.packageName, p.app.category == Category.GAMING)
+                c.art.browse(p.query.ifBlank { p.app.title }, p.app.packageName, p.app.category == Category.GAMING) { part ->
+                    _picker.update { if (it?.app?.packageName == p.app.packageName) it.copy(results = part) else it }
+                }
             } catch (e: IOException) {
                 null
             }

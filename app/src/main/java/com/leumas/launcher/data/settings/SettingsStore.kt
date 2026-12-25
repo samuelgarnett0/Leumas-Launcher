@@ -38,6 +38,8 @@ data class LauncherSettings(
     /** The favourites last read from Nuvio, so ones changed in the launcher stand until they change there. */
     val nuvioFavouritesStamp: Int = 0,
     val nuvio: NuvioCopy = NuvioCopy(),
+    /** The artwork sources already searched for every app. */
+    val artSources: Int = 0,
     val leagues: Set<String> = setOf("soccer/eng.1", "soccer/uefa.champions", "racing/f1", "mma/ufc"),
     val hideScores: Boolean = false,
     /** Open an app on the first tap on the big screen too, instead of showing it in the hero first. */
@@ -81,6 +83,7 @@ class SettingsStore(private val context: Context) {
         val hiddenGroups = intPreferencesKey("hidden_tv_groups")
         val favouritesStamp = intPreferencesKey("nuvio_favourites_stamp")
         val copy = stringPreferencesKey("nuvio_copy")
+        val artSources = intPreferencesKey("art_sources")
         val leagues = stringSetPreferencesKey("leagues")
         val hideScores = booleanPreferencesKey("hide_scores")
         val welcomed = booleanPreferencesKey("welcomed")
@@ -117,6 +120,7 @@ class SettingsStore(private val context: Context) {
             hiddenTvGroups = p[K.hiddenGroups] ?: d.hiddenTvGroups,
             nuvioFavouritesStamp = p[K.favouritesStamp] ?: 0,
             nuvio = p[K.copy]?.let { runCatching { json.decodeFromString<NuvioCopy>(it) }.getOrNull() } ?: d.nuvio,
+            artSources = p[K.artSources] ?: 0,
             leagues = p[K.leagues] ?: d.leagues,
             hideScores = p[K.hideScores] ?: d.hideScores,
             welcomed = p[K.welcomed] ?: d.welcomed,
@@ -140,6 +144,7 @@ class SettingsStore(private val context: Context) {
             p[K.meetube] = s.meeTubePackage
             p[K.backup] = s.nuvioBackupUri
             p[K.stamp] = s.nuvioBackupStamp
+            p[K.artSources] = s.artSources
             p[K.profile] = s.nuvioProfile
             p[K.profiles] = json.encodeToString(s.nuvioProfiles)
             p[K.showHidden] = s.showHiddenTv

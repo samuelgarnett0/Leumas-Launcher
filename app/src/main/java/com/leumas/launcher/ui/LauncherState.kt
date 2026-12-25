@@ -122,6 +122,10 @@ data class PickerState(
     val offline: Boolean = false,
     val results: List<ArtCandidate> = emptyList(),
     val saving: String? = null,
+    /** Shows one source only; null for all. */
+    val source: String? = null,
+    /** The web image search is open. */
+    val web: Boolean = false,
 )
 
 data class LiveBrowserState(

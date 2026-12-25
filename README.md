@@ -50,7 +50,7 @@ Links the launcher uses are in [`NuvioLinks.kt`](app/src/main/java/com/leumas/la
 
 ## Where artwork comes from
 
-In order: SteamGridDB, Steam's library art (games), Wikidata and Wikimedia Commons logos, Google image search (only with your own key), then the app's store artwork. If nothing fits or the phone is offline, the app's own icon is set under glass on a mesh of its colours, and the search runs again later. Pictures are stored on the phone. App names are sent to these services in order to search them.
+In order: SteamGridDB, Steam's library art (games), Wikidata and Wikimedia Commons logos, Google image search (only with your own key), then the app's artwork on Google Play and the App Store. Logos also come from SVG Logos, Simple Icons, Dashboard Icons and Lobe Icons (all free, no key). Hold an app to choose for yourself: the picker adds posters, banners and logos drawn from the app's own symbol and colour, and **Search the web**, where you hold any picture to use it. If nothing fits or the phone is offline, the app's own icon is set under glass on a mesh of its colours, and the search runs again later. Pictures are stored on the phone. App names are sent to these services in order to search them.
 
 ## Finding your way around the code
 

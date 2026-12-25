@@ -16,8 +16,8 @@ android {
         applicationId = "com.leumas.launcher"
         minSdk = 31
         targetSdk = 36
-        versionCode = 5
-        versionName = "2.1.0"
+        versionCode = 6
+        versionName = "2.2.0"
     }
 
     buildTypes {
@@ -82,6 +82,7 @@ dependencies {
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
     implementation(libs.coil.compose)
+    implementation(libs.androidsvg)
     implementation(libs.coil.okhttp)
     implementation(libs.okhttp)
     implementation(libs.retrofit)

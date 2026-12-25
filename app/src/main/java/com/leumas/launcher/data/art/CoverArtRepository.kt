@@ -3,10 +3,15 @@ package com.leumas.launcher.data.art
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
 import android.net.Uri
+import android.util.Base64
 import android.util.Log
+import android.webkit.WebSettings
+import androidx.core.content.res.ResourcesCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.palette.graphics.Palette
+import com.leumas.launcher.R
 import com.leumas.launcher.data.apps.InstalledApp
 import com.leumas.launcher.data.db.AppDao
 import com.leumas.launcher.data.db.AppEntity
@@ -24,7 +29,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
@@ -37,6 +44,7 @@ import java.io.File
 import java.io.IOException
 import java.util.Collections
 import java.util.Locale
+import java.util.UUID
 
 /** One picture the picker can offer, or the resolver can choose. */
 data class ArtCandidate(
@@ -65,7 +73,9 @@ data class ArtApis(
  *  1. SteamGridDB (needs the user's key): highest rated poster, hero and logo.
  *  2. Steam's own library art, for games that are on Steam (no key).
  *  3. Wikidata / Wikimedia Commons: the exact brand logo, found by Play Store package name.
- *  4. Google Custom Search (optional keys), then the publisher's store artwork.
+ *  4. Free logo libraries, then the app's own page on Google Play.
+ *  5. Google Custom Search (optional keys), then the publisher's App Store artwork.
+ * The picker also offers designs drawn from the app's own logo and colours.
  * With none of those the UI draws a Liquid Glass card from the app's own icon.
  *
  * Chosen files are saved in the app's own storage, not a cache, so they stay offline and for good.
@@ -81,10 +91,13 @@ class CoverArtRepository(
 ) {
     val artwork = artDao.observe()
     private val folder = File(context.filesDir, "art").apply { mkdirs() }
+    /** Pictures drawn for the picker; the one chosen is copied out. */
+    private val made = File(context.cacheDir, "made")
+    private val brandLogos = BrandLogos(File(context.cacheDir, "logos")) { url -> withContext(Dispatchers.IO) { download(url, null) {} } }
     private val gate = Semaphore(3)
     private val busy = Collections.synchronizedSet(HashSet<String>())
     /** Apple allows about 20 searches a minute; Wikimedia asks for a gentle pace. */
-    private val paces = mapOf(Source.APP_STORE to Pace(3_200), Source.WIKIMEDIA to Pace(600), Source.STEAM to Pace(400))
+    private val paces = mapOf(Source.APP_STORE to Pace(3_200), Source.WIKIMEDIA to Pace(600), Source.STEAM to Pace(400), Source.PLAY to Pace(1_500))
     /** Lookups that couldn't finish, and when to try them again. */
     private val retryAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val country get() = Locale.getDefault().country.ifBlank { "GB" }.lowercase()
@@ -134,12 +147,21 @@ class CoverArtRepository(
         else appDao.setArtChecked(app.packageName, System.currentTimeMillis())
     }
 
-    /** Choices for the picker. [query] is what the user typed, or the app's own name. */
-    suspend fun browse(query: String, packageName: String, isGame: Boolean): List<ArtCandidate> = withContext(Dispatchers.IO) {
+    /**
+     * Choices for the picker. [query] is what the user typed, or the app's own name. [onFound] gets
+     * everything so far each time a source answers, so a slow one doesn't hold up the rest.
+     */
+    suspend fun browse(query: String, packageName: String, isGame: Boolean, onFound: (List<ArtCandidate>) -> Unit = {}): List<ArtCandidate> = withContext(Dispatchers.IO) {
+        made.listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 3_600_000) it.delete() }
         val search = Search(query, packageName, isGame, settings.current(), loose = true)
-        val all = coroutineScope { search.sources().map { source -> async { search.ask(source) } }.awaitAll() }.flatten()
-        if (all.isEmpty() && search.failed) throw IOException("Couldn't reach the artwork services")
-        all.distinctBy { it.slot to it.url }
+        val sources = search.sources()
+        val found = arrayOfNulls<List<ArtCandidate>>(sources.size)
+        fun soFar() = found.filterNotNull().flatten().distinctBy { it.slot to it.url }
+        val turn = Mutex()
+        coroutineScope {
+            sources.forEachIndexed { i, source -> launch { search.ask(source).let { turn.withLock { found[i] = it; onFound(soFar()) } } } }
+        }
+        soFar().ifEmpty { if (search.failed) throw IOException("Couldn't reach the artwork services") else emptyList() }
     }
 
     /** Pins artwork the user picked. Returns false when the picture can't be read. */
@@ -148,8 +170,16 @@ class CoverArtRepository(
 
     suspend fun pinUrl(packageName: String, slot: ArtSlot, url: String): Boolean {
         val clean = url.trim()
+        if (clean.startsWith("data:image/")) {
+            // Search pages put small pictures in the page itself.
+            val bytes = runCatching {
+                val data = clean.substringAfter(',')
+                if (";base64" in clean.substringBefore(',')) Base64.decode(Uri.decode(data), Base64.DEFAULT) else Uri.decode(data).toByteArray()
+            }.getOrNull() ?: return false
+            return withContext(Dispatchers.IO) { save(packageName, slot, bytes, "", "The web", pinned = true) }
+        }
         if (!clean.startsWith("https://") && !clean.startsWith("http://")) return false
-        return pin(packageName, ArtCandidate(slot, clean, clean, 0, 0, "Your link"))
+        return pin(packageName, ArtCandidate(slot, clean, clean, 0, 0, "The web"))
     }
 
     /** Pins a picture from the phone. It's copied, so deleting the original changes nothing. */
@@ -167,6 +197,13 @@ class CoverArtRepository(
         appDao.setAccent(packageName, iconAccent(packageName))
         retryAt.remove(packageName)
         appDao.setArtChecked(packageName, 0)
+    }
+
+    /** Looks again for apps still missing something, once, after an update that brings new sources. */
+    suspend fun welcomeNewSources() {
+        if (settings.current().artSources >= SOURCES) return
+        settings.update { it.copy(artSources = SOURCES) }
+        recheckAll()
     }
 
     suspend fun recheckAll() {
@@ -187,11 +224,9 @@ class CoverArtRepository(
 
     private suspend fun store(packageName: String, art: ArtCandidate, pinned: Boolean, onTrouble: () -> Unit = {}): Boolean {
         val bytes = try {
-            http.newCall(Request.Builder().url(art.url).build()).execute().use { reply ->
-                if (reply.code == 429 || reply.code >= 500) onTrouble()
-                if (!reply.isSuccessful || reply.body.contentLength() > MAX_BYTES) null
-                else reply.body.source().let { s -> if (s.request(MAX_BYTES + 1)) null else s.readByteArray() }
-            }
+            // Drawn here already, or fetched as the web view it was picked in.
+            if (art.url.startsWith("/")) File(art.url).takeIf { it.exists() }?.readBytes()
+            else download(art.url, if (art.source == "The web") runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull() else null, onTrouble)
         } catch (e: IOException) {
             onTrouble()
             null
@@ -201,9 +236,17 @@ class CoverArtRepository(
         return bytes != null && save(packageName, art.slot, bytes, art.url, art.source, pinned)
     }
 
+    private fun download(url: String, agent: String?, onTrouble: () -> Unit): ByteArray? =
+        http.newCall(Request.Builder().url(url).apply { agent?.let { header("User-Agent", it) } }.build()).execute().use { reply ->
+            if (reply.code == 429 || reply.code >= 500) onTrouble()
+            if (!reply.isSuccessful || reply.body.contentLength() > MAX_BYTES) null
+            else reply.body.source().let { s -> if (s.request(MAX_BYTES + 1)) null else s.readByteArray() }
+        }
+
     private suspend fun save(
-        packageName: String, slot: ArtSlot, bytes: ByteArray, url: String, source: String, pinned: Boolean,
+        packageName: String, slot: ArtSlot, raw: ByteArray, url: String, source: String, pinned: Boolean,
     ): Boolean {
+        val bytes = if (ArtMaker.isSvg(raw)) ArtMaker.read(raw, 1600)?.png() ?: return false else raw
         val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, size)
         if (size.outWidth <= 0 || size.outHeight <= 0) return false
@@ -230,7 +273,7 @@ class CoverArtRepository(
 
     // ---- searching
 
-    private enum class Source { STEAM_GRID_DB, STEAM, WIKIMEDIA, GOOGLE, APP_STORE }
+    private enum class Source { STEAM_GRID_DB, STEAM, WIKIMEDIA, BRANDS, PLAY, GOOGLE, MADE, APP_STORE }
 
     /** One lookup for one app. [loose] (the picker) shows near matches too, since a person is choosing. */
     private inner class Search(
@@ -245,7 +288,10 @@ class CoverArtRepository(
             if (keys.steamGridDbKey.isNotBlank()) add(Source.STEAM_GRID_DB)
             if (isGame) add(Source.STEAM)
             add(Source.WIKIMEDIA)
+            add(Source.BRANDS)
+            add(Source.PLAY)
             if (keys.googleKey.isNotBlank() && keys.googleCx.isNotBlank()) add(Source.GOOGLE)
+            if (loose) add(Source.MADE)
             add(Source.APP_STORE)
         }
 
@@ -255,7 +301,10 @@ class CoverArtRepository(
                 Source.STEAM_GRID_DB -> steamGridDb()
                 Source.STEAM -> steam()
                 Source.WIKIMEDIA -> wikimedia()
+                Source.BRANDS -> brands()
+                Source.PLAY -> play()
                 Source.GOOGLE -> google()
+                Source.MADE -> made()
                 Source.APP_STORE -> appStore()
             }
         } catch (e: CancellationException) {
@@ -365,6 +414,61 @@ class CoverArtRepository(
             ArtCandidate(fits, url, url, image.thumbWidth.coerceAtLeast(1), image.thumbHeight.coerceAtLeast(1), "Wikimedia")
         }
 
+        /** Everything the logo libraries have under this name. Alone, only a wordmark will do: it stands in for the title. */
+        private suspend fun brands(): List<ArtCandidate> {
+            val logos = brandLogos.find(names, if (loose) 0.6 else 0.99).filter { loose || it.wordmark }.take(if (loose) 14 else 3)
+            return coroutineScope {
+                logos.map { logo -> async { offers(logo) } }.awaitAll()
+            }.flatten()
+        }
+
+        /** A logo ready to use on a dark card: SVGs drawn, and single-colour ones in white as well. */
+        private fun offers(logo: BrandLogo): List<ArtCandidate> {
+            val bytes = fetched(logo.url) ?: return emptyList()
+            val picture = ArtMaker.read(bytes, 1200, logo.color) ?: return emptyList()
+            val look = ArtMaker.look(picture)
+            if (!look.clear && !loose) return emptyList()
+            val plain = if (ArtMaker.isSvg(bytes) || logo.color != null) drawn(picture, logo.source) else ArtCandidate(ArtSlot.LOGO, logo.url, logo.url, picture.width, picture.height, logo.source)
+            // Coloured with black lettering, which would vanish on a dark card.
+            if (look.clear && !look.single && look.ink > 0.15) return listOf(drawn(ArtMaker.lift(picture), logo.source), plain)
+            if (!look.clear || !look.single || look.light > 0.85) return listOf(plain)
+            val white = drawn(ArtMaker.tint(picture, Color.WHITE), logo.source)
+            return if (look.light < 0.2) listOf(white, plain) else listOf(plain, white)
+        }
+
+        private fun drawn(picture: Bitmap, source: String, slot: ArtSlot = ArtSlot.LOGO): ArtCandidate {
+            made.mkdirs()
+            val file = File(made, "${UUID.randomUUID()}.${if (slot == ArtSlot.LOGO) "png" else "jpg"}")
+            file.outputStream().use { if (slot == ArtSlot.LOGO) picture.compress(Bitmap.CompressFormat.PNG, 100, it) else picture.compress(Bitmap.CompressFormat.JPEG, 93, it) }
+            return ArtCandidate(slot, file.path, file.path, picture.width, picture.height, source)
+        }
+
+        private suspend fun play(): List<ArtCandidate> {
+            // Someone typing another name wants other pictures, but this app's own are still worth showing.
+            val html = download(PlayStore.page(packageName), null) { failed = true }?.decodeToString() ?: return emptyList()
+            // Alone, only the banner: a screenshot makes a poor poster unless someone picks it.
+            return PlayStore.parse(html).let { all -> if (loose) all else all.filter { it.slot == ArtSlot.HERO && it.width == 1024 && it.height == 500 }.take(1) }
+        }
+
+        /** Posters, banners and logos drawn from the app's own symbol and colour, so there's always something that suits. */
+        private suspend fun made(): List<ArtCandidate> {
+            val logos = try { brandLogos.find(names, 0.95) } catch (_: IOException) { emptyList() }
+            val symbol = logos.filterNot { it.wordmark }.sortedByDescending { it.single }.firstNotNullOfOrNull { logo ->
+                fetched(logo.url)?.let { ArtMaker.read(it, 900) }?.takeIf { p -> ArtMaker.look(p).let { it.clear && (it.single || logo.single) } }
+            }
+            val icon = AppIcons.load(context, packageName)?.toBitmap(640, 640, Bitmap.Config.ARGB_8888)
+            val color = logos.firstNotNullOfOrNull { it.color } ?: iconAccent(packageName) ?: Color.rgb(88, 96, 180)
+            val brand = ArtMaker.Brand(symbol, icon, color)
+            val face = ResourcesCompat.getFont(context, R.font.outfit)
+            return listOf(ArtSlot.GRID, ArtSlot.HERO).flatMap { slot -> ArtMaker.Style.entries.map { drawn(ArtMaker.draw(brand, slot, it), MADE, slot) } } +
+                drawn(ArtMaker.nameLogo(brand, label, face, withMark = false), MADE) + drawn(ArtMaker.nameLogo(brand, label, face, withMark = true), MADE)
+        }
+
+        private val got = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+        private fun fetched(url: String): ByteArray? = got[url] ?: try {
+            download(url, null) { failed = true }?.also { got[url] = it }
+        } catch (_: IOException) { null }
+
         private suspend fun google(): List<ArtCandidate> {
             val name = names.firstOrNull() ?: return emptyList()
             suspend fun find(words: String, size: String) =
@@ -401,7 +505,10 @@ class CoverArtRepository(
 
     private companion object {
         const val TAG = "CoverArt"
+        /** Goes up when sources are added. */
+        const val SOURCES = 2
         const val SGDB = "SteamGridDB"
+        const val MADE = "Made for you"
         const val RETRY_MS = 11L * 60_000
         const val RECHECK_MS = 14L * 24 * 3_600_000
         const val MAX_BYTES = 25L * 1024 * 1024
@@ -423,6 +530,8 @@ class CoverArtRepository(
         fun Map<String, List<JsonObject>>.text(property: String): String? = texts(property).lastOrNull()
     }
 }
+
+private fun Bitmap.png(): ByteArray = java.io.ByteArrayOutputStream().also { compress(Bitmap.CompressFormat.PNG, 100, it) }.toByteArray()
 
 /** The colour that stands for a picture: lively if it has one, else its most common. */
 fun dominantAccent(bitmap: Bitmap): Int? {

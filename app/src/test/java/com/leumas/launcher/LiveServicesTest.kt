@@ -88,4 +88,14 @@ class LiveServicesTest {
         assertTrue(apps.drop(1).any { (app, _) -> found.any { it.packageName == app.packageName } })
         println("picker: " + c.art.browse("WhatsApp", "com.whatsapp", false).groupingBy { "${it.source} ${it.slot}" }.eachCount())
     }
+
+    @Test fun `there is something to pick for Claude`() = runBlocking {
+        val found = c.art.browse("Claude", "com.anthropic.claude", false)
+        println("claude: " + found.groupingBy { "${it.source} ${it.slot}" }.eachCount())
+        val out = File("build/live/claude").apply { deleteRecursively(); mkdirs() }
+        found.filter { it.url.startsWith("/") }.forEachIndexed { i, a -> File(a.url).copyTo(File(out, "%02d-${a.source}-${a.slot}.${File(a.url).extension}".format(i))) }
+        assertTrue(ArtSlot.entries.all { slot -> found.any { it.slot == slot } })
+        val banner = found.first { it.source == "Google Play" && it.slot == ArtSlot.HERO }
+        println("play banner saved: " + c.art.pin("com.anthropic.claude", banner))
+    }
 }
