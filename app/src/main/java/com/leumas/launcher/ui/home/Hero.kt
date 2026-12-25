@@ -127,7 +127,7 @@ fun Hero(state: HomeState, height: Dp, large: Boolean, active: Boolean, actions:
         ) { item ->
             Box(Modifier.fillMaxSize().background(Color.Black)) {
                 when (item) {
-                    is HomeItem.App -> BoxWithConstraints { HeroArt(item, Modifier.fillMaxSize(), logo = false, underBar = maxWidth >= WIDE) }
+                    is HomeItem.App -> BoxWithConstraints { HeroArt(item, Modifier.fillMaxSize(), logo = false, low = maxWidth > maxHeight * 1.6f) }
                     is HomeItem.Channel -> ChannelArt(item, Modifier.fillMaxSize(), hero = true)
                     is HomeItem.Game -> GameArt(item, Modifier.fillMaxSize())
                     is HomeItem.Video -> Picture(item.video.art)

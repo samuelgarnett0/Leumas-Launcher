@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.leumas.launcher.data.live.Team
+import com.leumas.launcher.data.media.VideoTopic
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -38,6 +39,12 @@ data class LauncherSettings(
     /** The favourites last read from Nuvio, so ones changed in the launcher stand until they change there. */
     val nuvioFavouritesStamp: Int = 0,
     val nuvio: NuvioCopy = NuvioCopy(),
+    /** Apps told by hand to have their logo over their banner, or not. */
+    val bannerLogos: Map<String, Boolean> = emptyMap(),
+    /** The bottom bar, from left to right. */
+    val dock: List<DockItem> = DockItem.START,
+    /** Search rows switched off, by name. */
+    val searchOff: Set<String> = emptySet(),
     /** The artwork sources already searched for every app. */
     val artSources: Int = 0,
     val leagues: Set<String> = setOf("soccer/eng.1", "soccer/uefa.champions", "racing/f1", "mma/ufc"),
@@ -48,6 +55,8 @@ data class LauncherSettings(
     val nuvioLinks: String = "",
     val teams: List<Team> = emptyList(),
     val follows: List<Follow> = emptyList(),
+    /** Subjects the MeeTube row takes videos from. */
+    val videoTopics: Set<VideoTopic> = setOf(VideoTopic.TECH, VideoTopic.FOOTBALL, VideoTopic.FILM),
     /** Every carousel, in the order they're shown. */
     val rows: List<HomeRow> = HomeRow.START,
     val folders: List<Folder> = emptyList(),
@@ -65,7 +74,7 @@ data class LauncherSettings(
 /** What the hero cycles through. */
 enum class HeroSource(val label: String) {
     FAVOURITES("Favourite apps"), RECENT("Recently opened"), CONTINUE("Continue watching"),
-    TEAMS("My teams' matches"), RELEASES("New on Nuvio"), VIDEOS("New on MeeTube"), MUSIC("MeeTube Music"),
+    TEAMS("My teams' matches"), RELEASES("New on Nuvio"), VIDEOS("Videos on MeeTube"), MUSIC("MeeTube Music"),
 }
 
 class SettingsStore(private val context: Context) {
@@ -83,6 +92,10 @@ class SettingsStore(private val context: Context) {
         val hiddenGroups = intPreferencesKey("hidden_tv_groups")
         val favouritesStamp = intPreferencesKey("nuvio_favourites_stamp")
         val copy = stringPreferencesKey("nuvio_copy")
+        val videoTopics = stringSetPreferencesKey("video_topics")
+        val bannerLogos = stringPreferencesKey("banner_logos")
+        val dock = stringPreferencesKey("dock")
+        val searchOff = stringSetPreferencesKey("search_off")
         val artSources = intPreferencesKey("art_sources")
         val leagues = stringSetPreferencesKey("leagues")
         val hideScores = booleanPreferencesKey("hide_scores")
@@ -120,6 +133,10 @@ class SettingsStore(private val context: Context) {
             hiddenTvGroups = p[K.hiddenGroups] ?: d.hiddenTvGroups,
             nuvioFavouritesStamp = p[K.favouritesStamp] ?: 0,
             nuvio = p[K.copy]?.let { runCatching { json.decodeFromString<NuvioCopy>(it) }.getOrNull() } ?: d.nuvio,
+            videoTopics = p[K.videoTopics]?.mapNotNull { name -> VideoTopic.entries.firstOrNull { it.name == name } }?.toSet() ?: d.videoTopics,
+            bannerLogos = p[K.bannerLogos]?.let { runCatching { json.decodeFromString<Map<String, Boolean>>(it) }.getOrNull() }.orEmpty(),
+            dock = list<DockItem>(p[K.dock]).ifEmpty { d.dock },
+            searchOff = p[K.searchOff].orEmpty(),
             artSources = p[K.artSources] ?: 0,
             leagues = p[K.leagues] ?: d.leagues,
             hideScores = p[K.hideScores] ?: d.hideScores,
@@ -144,6 +161,10 @@ class SettingsStore(private val context: Context) {
             p[K.meetube] = s.meeTubePackage
             p[K.backup] = s.nuvioBackupUri
             p[K.stamp] = s.nuvioBackupStamp
+            p[K.videoTopics] = s.videoTopics.map { it.name }.toSet()
+            p[K.bannerLogos] = json.encodeToString(s.bannerLogos)
+            p[K.dock] = json.encodeToString(s.dock)
+            p[K.searchOff] = s.searchOff
             p[K.artSources] = s.artSources
             p[K.profile] = s.nuvioProfile
             p[K.profiles] = json.encodeToString(s.nuvioProfiles)

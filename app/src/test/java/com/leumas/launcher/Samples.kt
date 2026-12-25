@@ -69,4 +69,16 @@ object Samples {
             folders = listOf(Folder("f1", "Streaming", "MEDIA", apps = listOf("test.nuvio", "test.meetube")), Folder("f2", "Money", "DAILY", apps = listOf("test.banking"))),
         ),
     ).let { it.copy(topShows = it.releases.reversed()) }.let { it.copy(hero = heroMix(it)) }
+
+    fun search(words: String) = com.leumas.launcher.ui.SearchState(
+        words,
+        com.leumas.launcher.data.search.Found(
+            google = listOf("manchester weather", "maps of london", "marathon 2027", "make pancakes"),
+            store = listOf("Match Maker" to "Small Studio", "Magic Notes" to "Paper Co", "Maps" to "Already here").map { (n, m) -> com.leumas.launcher.data.search.StoreApp(n, m, null) },
+            titles = listOf("Mainland", "Marrow", "Maple Street", "The Mast").mapIndexed { i, t -> Title("tt9$i", if (i % 2 == 0) "series" else "movie", t, releaseInfo = "202$i") },
+            channels = listOf(ChannelEntity("p|9|Main Event", "p", "Main Event", null, "UK", "9", 9)),
+            videoWords = listOf("making bread", "marble run"),
+            songs = listOf("Magnolia", "Many Rivers", "Matinee").map { MeeTubeItem(it.padEnd(11, '_'), it, "An artist", null) },
+        ),
+    )
 }

@@ -6,7 +6,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -25,14 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.LiveTv
-import androidx.compose.material.icons.filled.SportsSoccer
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -76,13 +69,18 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.leumas.launcher.data.media.MeeTubeConnector.Shortcut
+import com.leumas.launcher.data.settings.DockAction
+import com.leumas.launcher.data.settings.DockItem
 import com.leumas.launcher.ui.HomeActions
+import com.leumas.launcher.ui.HomeState
 import com.leumas.launcher.ui.Overlay
 import com.leumas.launcher.ui.components.LocalHaze
 import dev.chrisbanes.haze.HazeStyle
@@ -94,17 +92,15 @@ import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.roundToInt
 
-/*
- * The dock stands exactly where Nuvio's own bar does, at the same size, so that it doesn't appear to move when Nuvio
- * opens. Every measurement here is Nuvio's; change them only if Nuvio's change.
- */
+// A floating glass bar in the style of Nuvio's, always at the bottom, within reach of a thumb.
 private val Glass = Color(0xFF1C1C1E)
 private val Idle = Color(0xFF969CA3)
 private val Lit = Color(0xFFF5F5F5)
 private val Pill = Lit.copy(alpha = 0.15f)
 private val INSET = 4.dp
-/** From this width on Nuvio shows its small bar at the top, as on the unfolded screen held wide. */
-internal val WIDE = 768.dp
+/** How far the dock floats above the bottom, and how tall it is with its labels. */
+internal val DOCK_GAP = 14.dp
+internal val DOCK_HEIGHT = 64.dp
 
 /** Whether the labels show: scrolling down hides them and scrolling up brings them back. */
 class DockScroll : NestedScrollConnection {
@@ -119,56 +115,83 @@ class DockScroll : NestedScrollConnection {
     }
 }
 
-private class DockTab(val icon: ImageVector, val label: String, val go: () -> Unit)
-
-/** Fills the page it floats over, and places itself. */
-@Composable
-fun Dock(scroll: DockScroll, active: Boolean, actions: HomeActions, goTop: () -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
-    val tabs = remember(actions) {
-        listOf(
-            DockTab(Icons.Filled.Home, "Home", goTop),
-            DockTab(SearchIcon, "Search") { actions.show(Overlay.Drawer(search = true)) },
-            DockTab(LibraryIcon, "Library") { actions.show(Overlay.Drawer()) },
-            DockTab(Icons.Filled.LiveTv, "Live TV") { actions.show(Overlay.LiveTv) },
-            DockTab(Icons.Filled.SportsSoccer, "Sports", actions::openSports),
-            DockTab(Icons.Filled.GridView, "More") { actions.show(Overlay.Settings) },
-        )
+/** The name under a button: the one given to it, else that of what it opens. */
+fun DockItem.title(state: HomeState): String = name.ifBlank {
+    when (action) {
+        DockAction.APP -> state.app(target)?.title ?: if (state.ready) "Choose app" else ""
+        DockAction.FOLDER -> state.settings.folders.firstOrNull { it.id == target }?.name?.ifBlank { null } ?: action.label
+        else -> action.label
     }
-    val wide = maxWidth >= WIDE
-    val labels by animateFloatAsState(if (scroll.labels && !wide) 1f else 0f, tween(300, easing = FastOutSlowInEasing), label = "dock labels")
-    val room = minOf(maxWidth, if (wide) 416.dp else maxWidth)
-    val margin = minOf(58.dp - 30.dp * labels, maxOf(0.dp, (room - (48.dp * tabs.size + INSET * 2)) / 2))
-    val width = minOf(400.dp, room - margin * 2)
-    val height = 48.dp + 16.dp * labels
-
-    // The tab just chosen stays lit while its page opens, as Nuvio lights the same one. Home again once we're back.
-    var chosen by remember { mutableIntStateOf(0) }
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    LaunchedEffect(chosen, active) {
-        if (chosen == 0 || !active) return@LaunchedEffect
-        var wait = 700L
-        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-            try { delay(wait); chosen = 0 } finally { wait = 150L }
-        }
-    }
-    val place = if (wide) Modifier.align(Alignment.TopCenter).padding(top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding() + 10.dp)
-    else Modifier.align(Alignment.BottomCenter).padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 14.dp)
-    Bar(tabs, chosen, { chosen = it; tabs[it].go() }, labels, if (wide) 24.dp else 28.dp, width, place.size(width, height))
 }
 
+private fun HomeState.app(pkg: String) = (apps + binned).firstOrNull { it.packageName == pkg }
+
+private fun open(item: DockItem, state: HomeState, searching: Boolean, actions: HomeActions, goTop: () -> Unit) {
+    when (item.action) {
+        DockAction.HOME -> if (searching) actions.show(Overlay.None) else goTop()
+        DockAction.SEARCH -> actions.show(if (searching) Overlay.None else Overlay.Search)
+        DockAction.LIBRARY, DockAction.MEDIA, DockAction.GAMING, DockAction.DAILY, DockAction.TOOLS -> actions.show(Overlay.Drawer(item.action.category))
+        DockAction.LIVE_TV -> actions.show(Overlay.LiveTv)
+        DockAction.SPORTS -> actions.openSports()
+        DockAction.MORE -> actions.show(Overlay.Settings)
+        DockAction.SORTER -> actions.show(Overlay.Sorter)
+        DockAction.SUBSCRIPTIONS -> actions.openMeeTube(Shortcut.SUBSCRIPTIONS)
+        DockAction.SHORTS -> actions.openMeeTube(Shortcut.SHORTS)
+        DockAction.VIDEO_SEARCH -> actions.openMeeTube(Shortcut.SEARCH)
+        DockAction.MEETUNE -> actions.openMeeTube(Shortcut.MEETUNE)
+        // One that's gone can be given something else to do.
+        DockAction.APP -> state.app(item.target)?.let(actions::open) ?: actions.show(Overlay.Dock)
+        DockAction.FOLDER -> actions.show(if (state.settings.folders.any { it.id == item.target }) Overlay.Folder(item.target) else Overlay.Dock)
+    }
+}
+
+/** Fills the page it floats over, and places itself. Holding it opens its editor. */
 @Composable
-private fun Bar(tabs: List<DockTab>, chosen: Int, choose: (Int) -> Unit, labels: Float, icon: Dp, width: Dp, modifier: Modifier) {
+fun Dock(scroll: DockScroll, active: Boolean, searching: Boolean, state: HomeState, actions: HomeActions, goTop: () -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+    val items = state.settings.dock
+    val labels by animateFloatAsState(if (scroll.labels) 1f else 0f, tween(300, easing = FastOutSlowInEasing), label = "dock labels")
+    val margin = minOf(58.dp - 30.dp * labels, maxOf(0.dp, (maxWidth - (48.dp * items.size + INSET * 2)) / 2))
+    val width = minOf(dockWidth(items.size), maxWidth - margin * 2)
+    val height = DOCK_HEIGHT - 16.dp * (1f - labels)
+
+    // The button just chosen stays lit while its page opens. Home again once we're back.
+    val home = items.indexOfFirst { it.action == DockAction.HOME }
+    val search = items.indexOfFirst { it.action == DockAction.SEARCH }
+    var chosen by remember(items) { mutableIntStateOf(if (searching) search else home) }
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    LaunchedEffect(searching, items) { chosen = if (searching) search else if (chosen == search) home else chosen }
+    LaunchedEffect(chosen, active, items) {
+        if (chosen == home || !active) return@LaunchedEffect
+        var wait = 700L
+        lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            try { delay(wait); chosen = home } finally { wait = 150L }
+        }
+    }
+    val place = Modifier.align(Alignment.BottomCenter).padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + DOCK_GAP)
+    DockBar(
+        items, state, chosen, { chosen = it; open(items[it], state, searching, actions, goTop) }, { actions.show(Overlay.Dock) }, labels, place.size(width, height),
+    )
+}
+
+/** Six buttons make it as wide as Nuvio's bar. */
+fun dockWidth(count: Int): Dp = 65.dp * count + INSET * 2 + 2.dp
+
+@Composable
+fun DockBar(tabs: List<DockItem>, state: HomeState, chosen: Int, choose: (Int) -> Unit, onHold: () -> Unit, labels: Float, modifier: Modifier) {
     val scope = rememberCoroutineScope()
-    val position = remember { Animatable(chosen.toFloat()) }
+    val position = remember { Animatable(chosen.coerceAtLeast(0).toFloat()) }
     var held by remember { mutableStateOf(false) }
     var finger by remember { mutableFloatStateOf(0f) }
     val slide = spring<Float>(dampingRatio = 1f, stiffness = 1000f)
-    LaunchedEffect(chosen, held) { if (!held) position.animateTo(chosen.toFloat(), slide) }
+    LaunchedEffect(chosen, held) { if (!held && chosen >= 0) position.animateTo(chosen.toFloat(), slide) }
     val swell by animateFloatAsState(if (held) 1.3f else 1f, spring(0.65f, 250f), label = "pill")
     val lift by animateFloatAsState(if (held) 1.025f else 1f, spring(0.6f, 267f), label = "bar")
     val glow by animateFloatAsState(if (held) 1f else 0f, spring(0.6f, 267f), label = "glow")
     val grow by animateFloatAsState(if (held) 1.2f else 1f, spring(1f, 1000f), label = "icon")
+    // Without a Home button nothing is lit until it's touched.
+    val shown by animateFloatAsState(if (chosen >= 0 || held) 1f else 0f, tween(200), label = "lit")
     val pick by rememberUpdatedState(choose)
+    var editing by remember { mutableStateOf(false) }
     val haze = LocalHaze.current
 
     Box(
@@ -180,6 +203,7 @@ private fun Bar(tabs: List<DockTab>, chosen: Int, choose: (Int) -> Unit, labels:
                 val last = tabs.lastIndex.toFloat()
                 val first = ((down.position.x - INSET.toPx()) / each).toInt().coerceIn(0, tabs.lastIndex)
                 held = true
+                editing = false
                 finger = down.position.x
                 scope.launch { position.animateTo(first.toFloat(), slide) }
                 var sliding = false
@@ -192,7 +216,7 @@ private fun Bar(tabs: List<DockTab>, chosen: Int, choose: (Int) -> Unit, labels:
                             change.consume()
                             finger = change.position.x
                             val at = (first + by.x / each).coerceIn(0f, last)
-                            if (!change.pressed) { pick(at.roundToInt()); break }
+                            if (!change.pressed) { if (!editing) pick(at.roundToInt()); break }
                             scope.launch { position.animateTo(at, slide) }
                         } else if (!change.pressed) break
                     }
@@ -210,30 +234,31 @@ private fun Bar(tabs: List<DockTab>, chosen: Int, choose: (Int) -> Unit, labels:
                 )
                 .drawWithContent { drawContent(); rim(); shine(finger, glow) },
         )
-        Box(Modifier.matchParentSize().drawWithContent { pill(position.value, tabs.size, swell, finger, glow) })
+        Box(Modifier.matchParentSize().graphicsLayer { alpha = shown }.drawWithContent { pill(position.value, tabs.size, swell, finger, glow) })
         Row(Modifier.matchParentSize().padding(horizontal = INSET)) {
             tabs.forEachIndexed { i, tab ->
+                val title = tab.title(state)
                 val touch = remember { MutableInteractionSource() }
                 val focused by touch.collectIsFocusedAsState()
                 Box(
                     Modifier.weight(1f).fillMaxHeight()
                         .then(if (focused) Modifier.padding(vertical = INSET).background(Color.White.copy(alpha = 0.3f), CircleShape) else Modifier)
-                        .clickable(touch, null, role = Role.Tab) { choose(i) }
-                        .semantics { contentDescription = tab.label; selected = i == chosen },
+                        .combinedClickable(touch, null, role = Role.Tab, onLongClickLabel = "Change the bar", onLongClick = { editing = true; onHold() }) { choose(i) }
+                        .semantics { contentDescription = title; selected = i == chosen },
                     Alignment.Center,
                 ) {
                     // Lit as far as the pill covers it.
-                    val cover = (1f - abs(position.value - i)).coerceIn(0f, 1f)
+                    val cover = (1f - abs(position.value - i)).coerceIn(0f, 1f) * shown
                     val tint = lerp(Idle, Lit, cover)
                     Column(
                         Modifier.graphicsLayer { scaleX = 1f + (grow - 1f) * cover; scaleY = scaleX }.clearAndSetSemantics { },
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Icon(tab.icon, null, Modifier.offset(y = 2.dp * labels).size(icon), tint = tint)
+                        DockIcon(if (tab.action == DockAction.APP && state.ready && state.app(tab.target) == null) tab.copy(icon = DockAction.APP.icon) else tab, tint, cover, 28.dp, Modifier.offset(y = 2.dp * labels))
                         if (labels > 0f) Box(Modifier.height(LABEL * labels).alpha(labels), Alignment.TopCenter) {
                             Text(
-                                tab.label, Modifier.requiredHeight(LABEL), color = tint, maxLines = 1, softWrap = false,
-                                style = TextStyle(fontFamily = FontFamily.Default, fontSize = 13.sp, fontWeight = if (cover > 0.5f) FontWeight.Bold else FontWeight.Normal),
+                                title, Modifier.requiredHeight(LABEL), color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                style = TextStyle(fontFamily = FontFamily.Default, fontSize = if (title.length > 8 || tabs.size > 6) 11.sp else 13.sp, fontWeight = if (cover > 0.5f) FontWeight.Bold else FontWeight.Normal),
                             )
                         }
                     }
@@ -279,9 +304,9 @@ private fun DrawScope.rim() {
     ring(0.4f * line, 0.8f * line, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.02f))), 1f)
 }
 
-// The two icons in Nuvio's bar that aren't Material ones, redrawn.
+// Two icons that aren't Material ones.
 
-private val SearchIcon: ImageVector by lazy {
+internal val SearchIcon: ImageVector by lazy {
     ImageVector.Builder("Search", 20.dp, 20.dp, 20f, 20f).apply {
         path(stroke = SolidColor(Color.Black), strokeLineWidth = 2f, strokeLineCap = StrokeCap.Round) {
             moveTo(3f, 9f); arcToRelative(6f, 6f, 0f, true, true, 12f, 0f); arcToRelative(6f, 6f, 0f, true, true, -12f, 0f)
@@ -290,7 +315,7 @@ private val SearchIcon: ImageVector by lazy {
     }.build()
 }
 
-private val LibraryIcon: ImageVector by lazy {
+internal val LibraryIcon: ImageVector by lazy {
     ImageVector.Builder("Library", 24.dp, 24.dp, 24f, 24f).apply {
         path(fill = SolidColor(Color.Black)) {
             moveTo(5.5f, 3.7f); quadTo(6.4f, 2f, 8.5f, 2f); horizontalLineTo(15.5f); quadTo(17.6f, 2f, 18.5f, 3.7f); close()

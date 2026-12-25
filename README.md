@@ -1,9 +1,9 @@
 # Leumas Launcher
 
-A home screen for the Galaxy Z Fold 8, laid out to match Nuvio + IPTV, so going between the two feels like one app. A full-width hero moves through your favourites, your teams' matches and what's new. Below it, every category is a carousel you can change. Kotlin, Jetpack Compose, Material 3. No ads, no accounts, no tracking.
+A home screen for the Galaxy Z Fold 8, in the style of Nuvio + IPTV, so going between the two feels like one app. A full-width hero moves through your favourites, your teams' matches and what's new. Below it, every category is a carousel you can change. Kotlin, Jetpack Compose, Material 3. No ads, no accounts, no tracking.
 
-**Folded, and unfolded held tall:** the dock floats at the bottom and shrinks as you scroll.
-**Unfolded held wide:** the dock is the small bar at the top, because that's where Nuvio puts its own.
+**The bottom bar** floats within reach of your thumb, folded or unfolded, and shrinks as you scroll. Hold it to choose its buttons.
+**Search** rises from it and looks everywhere at once: your apps, Google, the Play Store, Nuvio, live TV and MeeTube.
 
 ## Get it on the phone
 
@@ -23,7 +23,7 @@ Then open **Settings › Make it my home screen**.
 
 ## Set it up
 
-1. **Artwork.** Covers are found without a key, over the first several minutes, because the free services limit how fast they can be asked. For far better ones, make a free API key at [steamgriddb.com](https://www.steamgriddb.com/profile/preferences/api) and paste it in Settings. Hold any app to change its poster, banner or logo: browse results, paste a link or use a photo. Your choices are never replaced.
+1. **Artwork.** Covers are found without a key, over the first several minutes, because the free services limit how fast they can be asked. For far better ones, make a free API key at [steamgriddb.com](https://www.steamgriddb.com/profile/preferences/api) and paste it in Settings. Hold any app to change its poster, banner or logo: browse results, paste a link or use a photo. Your choices are never replaced. Wide cards show the banner with the logo on top. Banners that usually have it in the picture already (from Google Play, or drawn by the launcher) are left alone, and **Logo over banner** changes it for one app.
 2. **Sort your apps.** Tap the swipe icon. First left to bin or right to keep, then left or right between two categories. Swipe up for neither, and the app comes back with the other two. Binning only hides an app; nothing is uninstalled unless you ask, and Android checks with you first. Undo goes back as far as you like.
 3. **Live TV from Nuvio + IPTV.** In Nuvio, export the Live TV backup to a file, then choose that file in Settings › Live TV. Playlists, guides, favourites, and everything arranged there (your own groups, renamed channels and groups, logos, order and what you hid) come across. Export over the same file later and the launcher picks up the changes. Accounts with a server, username and password come across this way too. You can also choose **Sign in** or **Playlist link** instead, but then Nuvio opens on its home page rather than on the channel. If something can't be loaded, the reason is shown under its name.
 4. **Sport.** Pick your teams and competitions in Settings. Nuvio's backup brings your teams with it. Scores can be hidden.
@@ -32,11 +32,26 @@ Then open **Settings › Make it my home screen**.
 6. **Rows.** Hold a row's title, or open Settings › Rows, to rename, move, hide or resize it, or to switch its cards between poster, wide and square. **Add widgets** and **Add a row of apps** make your own rows.
 7. **Folders.** One card that opens to show apps, films and series. Add one from a row's page, or hold an app and choose Folder. Common genres are built in. For one service, such as Netflix, paste the link of an add-on that lists it.
 8. **Names.** Hold an app and choose Rename. An empty name brings the original back.
-9. **MeeTube.** MeeTube Music fills itself. MeeTube can't share your subscriptions, so add the channels you want to see in Settings.
+9. **MeeTube.** MeeTube Music fills itself. MeeTube doesn't share its Recommended page or your subscriptions, so the MeeTube row makes its own: new videos from channels you watch (once notification access is allowed), football clubs you follow, channels you add, and subjects you choose in Settings.
+10. **Bottom bar.** Hold it, or open Settings › Bottom bar. Up to eight buttons, in any order, each opening a page, a kind of app, a folder or any app, with your own name and an icon from the list, the app's own, or a picture from the phone.
+
+### Search
+
+Your apps come first and Enter opens the first one whose name starts with what you typed; otherwise it asks Google. Tap a row's title to carry on in that app.
+
+| Row | Where it comes from |
+|---|---|
+| Google | Google's suggestions. Results open in the Google app |
+| Play Store | Apps are found through Apple's public app search, as Google Play has none to ask; tapping one looks for it in the Play Store |
+| Nuvio | What you were watching, then films and series from Cinemeta. Nuvio doesn't let other apps read your saved library |
+| Live TV and matches | Your own channels and fixtures, on the phone |
+| MeeTube | YouTube's suggestions, which open MeeTube's search, and songs from MeeTube itself |
+
+What you type is sent to the services behind the rows you leave on. Switch any off in Settings › Search.
 
 ### Opening Nuvio without a break
 
-The dock is the size, shape and position of Nuvio's bar, and Nuvio fades in over it. When Nuvio is already running, the page simply appears. After it has been fully closed, Nuvio plays its own opening animation, which a launcher can't skip. To keep it running, open Recents, tap Nuvio's icon and choose **Keep open**.
+The bar is styled after Nuvio's, and Nuvio fades in over it. When Nuvio is already running, the page simply appears. After it has been fully closed, Nuvio plays its own opening animation, which a launcher can't skip. To keep it running, open Recents, tap Nuvio's icon and choose **Keep open**.
 
 ### What opens where
 
@@ -56,7 +71,8 @@ In order: SteamGridDB, Steam's library art (games), Wikidata and Wikimedia Commo
 
 | Folder | What's in it |
 |---|---|
-| `ui/home`, `ui/drawer` | Home for both postures, and search. `Dock.kt` holds Nuvio's measurements |
+| `ui/home`, `ui/drawer` | Home for both postures, and every app. `Dock.kt` is the bottom bar, `DockIcons.kt` its icons |
+| `ui/search`, `data/search` | The search bar and the services it asks |
 | `ui/folder`, `ui/settings` | Folders, rows and settings |
 | `ui/sorter` | The swipe sorter; its rules are in `SortSession` |
 | `ui/art`, `data/art` | The artwork picker and the cover art resolver |

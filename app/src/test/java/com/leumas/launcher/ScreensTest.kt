@@ -17,6 +17,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.longClick
+import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -35,6 +38,10 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import com.leumas.launcher.data.settings.DockAction
+import androidx.compose.ui.test.assertCountEquals
+import com.leumas.launcher.data.settings.CardShape
+import com.leumas.launcher.data.settings.DockItem
 import com.leumas.launcher.data.db.Category
 import com.leumas.launcher.data.media.MeeTubeConnector
 import com.leumas.launcher.ui.HomeActions
@@ -53,6 +60,7 @@ import coil3.imageDecoderEnabled
 import com.leumas.launcher.icons.AppIconFetcher
 import kotlinx.coroutines.flow.emptyFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -142,38 +150,106 @@ class ScreensTest {
         assertEquals("Courier Rush", opened.single().title)
     }
 
-    /** Nuvio's own bar, measured from its screenshots and source. If this fails, the bar jumps when Nuvio opens. */
-    @Test @Config(qualifiers = COVER) fun `the dock is the size of Nuvio's bar, shrinks with it, and can be slid along`() {
-        val state = Samples.home()
+    private fun dock(width: Float, height: Float, screen: Pair<Float, Float>) {
+        fun tab(name: String) = compose.onNodeWithContentDescription(name).getUnclippedBoundsInRoot()
+        assertEquals(width, (tab("More").right - tab("Home").left).value + 8, 1f)
+        assertEquals(height, (tab("Home").bottom - tab("Home").top).value, 1f)
+        assertEquals(screen.second - 14, tab("Home").bottom.value, 1f)
+        assertEquals(screen.first / 2, (tab("More").right + tab("Home").left).value / 2, 1f)
+    }
+
+    @Test @Config(qualifiers = COVER) fun `the dock shrinks as you scroll, and can be slid along`() {
         val shown = ArrayList<Any>()
         val recording = object : HomeActions by actions { override fun show(overlay: com.leumas.launcher.ui.Overlay) { shown += overlay } }
-        show(state) { HomeScreen(state, Posture(false), recording, emptyFlow(), true) }
-        fun tab(name: String) = compose.onNodeWithContentDescription(name).getUnclippedBoundsInRoot()
-        fun check(width: Float, height: Float) {
-            assertEquals(width, (tab("More").right - tab("Home").left).value + 8, 1f)
-            assertEquals(height, (tab("Home").bottom - tab("Home").top).value, 1f)
-            assertEquals(751f - 14, tab("Home").bottom.value, 1f)
-            assertEquals(475f / 2, (tab("More").right + tab("Home").left).value / 2, 1f)
-        }
-        check(400f, 64f)
+        show(Samples.home()) { HomeScreen(Samples.home(), Posture(false), recording, emptyFlow(), true) }
+        val cover = 475f to 751f
+        dock(400f, 64f, cover)
         val page = compose.onAllNodes(hasScrollToIndexAction()).onFirst()
         page.performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.3f) }
-        compose.waitForIdle(); check(359f, 48f)
+        compose.waitForIdle(); dock(359f, 48f, cover)
         page.performTouchInput { swipeDown(startY = height * 0.4f, endY = height * 0.6f) }
-        compose.waitForIdle(); check(400f, 64f)
+        compose.waitForIdle(); dock(400f, 64f, cover)
         compose.onNodeWithContentDescription("Home").performTouchInput { swipe(center, center + androidx.compose.ui.geometry.Offset(width * 2f, 0f), 300) }
         compose.waitForIdle()
         assertEquals(listOf<Any>(com.leumas.launcher.ui.Overlay.Drawer()), shown)
     }
 
-    @Test @Config(qualifiers = INNER) fun `held wide, the dock is Nuvio's small bar at the top`() {
-        val state = Samples.home()
-        show(state) { HomeScreen(state, Posture(true), actions, emptyFlow(), true) }
-        val home = compose.onNodeWithContentDescription("Home").getUnclippedBoundsInRoot()
-        assertEquals(48f, (home.bottom - home.top).value, 1f)
-        assertEquals(10f, home.top.value, 1f)
-        assertEquals(300f, (compose.onNodeWithContentDescription("More").getUnclippedBoundsInRoot().right - home.left).value + 8, 1f)
+    @Test @Config(qualifiers = INNER) fun `held wide, the dock is at the bottom too`() {
+        show(Samples.home()) { HomeScreen(Samples.home(), Posture(true), actions, emptyFlow(), true) }
+        dock(400f, 64f, 932f to 704f)
     }
+
+    @Test @Config(qualifiers = COVER) fun `a bar of your own`() {
+        val home = Samples.home(Samples.apps(sorted = true, art = ::art))
+        val maps = home.apps.first { it.title == "Maps" }
+        val state = home.copy(settings = home.settings.copy(dock = listOf(
+            DockItem(DockAction.APP, maps.packageName), DockItem(DockAction.GAMING, icon = "Rocket"), DockItem(DockAction.SEARCH, name = "Find"),
+            DockItem(DockAction.SUBSCRIPTIONS), DockItem(DockAction.APP, "gone.app", id = "x"), DockItem(DockAction.APP, maps.packageName, icon = "Compass", name = "Go", id = "y"),
+            DockItem(DockAction.SPORTS), DockItem(DockAction.MORE),
+        )))
+        val shown = ArrayList<Any>()
+        val recording = object : HomeActions by actions { override fun show(overlay: com.leumas.launcher.ui.Overlay) { shown += overlay } }
+        show(state) { HomeScreen(state, Posture(false), recording, emptyFlow(), true) }
+        shoot("dock-custom")
+        compose.onNodeWithContentDescription("Go").performClick(); assertEquals("Maps", opened.last().title)
+        compose.onNodeWithContentDescription("Gaming").performClick()
+        compose.onNodeWithContentDescription("Find").performClick()
+        compose.onNodeWithContentDescription("Choose app").performClick()
+        compose.onNodeWithContentDescription("Sports").performTouchInput { longClick() }
+        assertEquals(
+            listOf(com.leumas.launcher.ui.Overlay.Drawer(com.leumas.launcher.data.db.Category.GAMING), com.leumas.launcher.ui.Overlay.Search, com.leumas.launcher.ui.Overlay.Dock, com.leumas.launcher.ui.Overlay.Dock),
+            shown,
+        )
+    }
+
+    /** White lettering on nothing, as brand logos come. */
+    private fun logo(): String {
+        val bitmap = Bitmap.createBitmap(600, 200, Bitmap.Config.ARGB_8888)
+        Canvas(bitmap).drawText("BRAND", 20f, 160f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = 170f; isFakeBoldText = true })
+        return File.createTempFile("logo", ".png").also { f -> f.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }.path
+    }
+
+    @Test @Config(qualifiers = COVER) fun `logos sit on banners`() {
+        val logo = logo()
+        val home = Samples.home(Samples.apps(sorted = true).mapIndexed { i, a -> a.copy(hero = art(if (i == 3) 1 else 2 * i), logo = logo.takeIf { i % 3 != 2 }, logoOnBanner = i != 1) })
+        val state = home.copy(settings = home.settings.copy(folders = emptyList(), rows = home.settings.rows.map { it.copy(shape = CardShape.WIDE) }))
+        show(state) { HomeScreen(state, Posture(false), actions, emptyFlow(), true) }
+        compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(1)
+        shoot("banners")
+        compose.onAllNodes(hasContentDescription("BRAND")).assertCountEquals(0)
+        assertTrue(compose.onAllNodes(hasContentDescription("Star Harbour")).fetchSemanticsNodes().isNotEmpty())
+    }
+
+    private fun searching(name: String, unfolded: Boolean) {
+        val state = Samples.home(Samples.apps(sorted = true, art = ::art))
+        val asked = ArrayList<String>()
+        val search = androidx.compose.runtime.mutableStateOf(com.leumas.launcher.ui.SearchState())
+        val go = object : com.leumas.launcher.ui.search.SearchActions {
+            override fun searchFor(words: String) { search.value = Samples.search(words) }
+            override fun searchGoogle(words: String) { asked += "google $words" }
+            override fun searchStore(words: String) { asked += "store $words" }
+            override fun searchMeeTube(words: String) { asked += "meetube $words" }
+        }
+        show(state) { HomeScreen(state, Posture(unfolded), actions, emptyFlow(), false, searching = true) { com.leumas.launcher.ui.search.SearchPanel(state, search.value, Posture(unfolded), actions, go) } }
+        val field = compose.onNodeWithContentDescription("Search apps, the web and more")
+        val dock = compose.onNodeWithContentDescription("Home").getUnclippedBoundsInRoot()
+        val gap = (dock.top - field.getUnclippedBoundsInRoot().bottom).value
+        assertTrue("$gap", gap in 6f..20f)
+        shoot("search-$name-empty")
+        field.performTextInput("ma")
+        shoot("search-$name")
+        compose.onNode(hasContentDescription("Maps")).performClick()
+        assertEquals("Maps", opened.last().title)
+        val rows = compose.onNode(SemanticsMatcher.keyIsDefined(androidx.compose.ui.semantics.SemanticsProperties.VerticalScrollAxisRange) and hasScrollToIndexAction())
+        rows.performScrollToNode(hasText("Google")); compose.onNodeWithText("Google").performClick()
+        rows.performScrollToNode(hasText("Match Maker")); compose.onNodeWithText("Match Maker").performClick()
+        rows.performScrollToNode(hasText("MeeTube")); compose.onNodeWithText("MeeTube").performClick()
+        shoot("search-$name-more")
+        assertEquals(listOf("google ma", "store Match Maker", "meetube ma"), asked)
+    }
+
+    @Test @Config(qualifiers = INNER) fun `searching, unfolded`() = searching("unfolded", true)
+    @Test @Config(qualifiers = COVER) fun `searching, folded`() = searching("folded", false)
 
     @Test @Config(qualifiers = INNER_TALL) fun `home unfolded, turned, with a match`() = home("home-unfolded-tall-match", true) { it.games.first() }
     @Test @Config(qualifiers = COVER) fun `home folded`() = home("home-folded", false) { it.apps[2] }

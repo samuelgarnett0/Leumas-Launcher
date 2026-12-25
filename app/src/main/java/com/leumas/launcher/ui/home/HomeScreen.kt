@@ -1,9 +1,16 @@
 package com.leumas.launcher.ui.home
 
 import android.text.format.DateFormat
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.gestures.snapping.SnapPosition
 import androidx.compose.foundation.gestures.snapping.rememberSnapFlingBehavior
 import androidx.compose.foundation.layout.Arrangement
@@ -17,7 +24,7 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,6 +48,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
@@ -83,15 +91,16 @@ import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 
-/** Laid out like Nuvio's own home: a full-width hero fading into black, carousels, a floating dock. */
+/** Laid out like Nuvio's own home: a full-width hero fading into black, carousels, a floating dock. [search] rises from the dock. */
 @Composable
-fun HomeScreen(state: HomeState, posture: Posture, actions: HomeActions, goHome: Flow<Unit>, active: Boolean) {
+fun HomeScreen(state: HomeState, posture: Posture, actions: HomeActions, goHome: Flow<Unit>, active: Boolean, searching: Boolean = false, search: @Composable () -> Unit = {}) {
     if (!state.ready) return
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val dock = remember { DockScroll() }
     LaunchedEffect(Unit) { goHome.collect { dock.labels = true; list.animateScrollToItem(0) } }
-    val insets = WindowInsets.safeDrawing.asPaddingValues()
+    LaunchedEffect(searching) { if (searching) dock.labels = true }
+    val insets = WindowInsets.navigationBars.asPaddingValues()
     val underDock = remember { HazeState() }
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black)) {
         val side = if (posture.unfolded) 24.dp else 16.dp
@@ -100,7 +109,8 @@ fun HomeScreen(state: HomeState, posture: Posture, actions: HomeActions, goHome:
             ?: (maxHeight * 0.565f).coerceIn(260.dp, 560.dp)
         val shelves = rowsFor(state, actions)
         LazyColumn(
-            Modifier.fillMaxSize().hazeSource(underDock).nestedScroll(dock), list,
+            Modifier.fillMaxSize().hazeSource(underDock).nestedScroll(dock)
+                .then(if (searching) Modifier.clearAndSetSemantics { } else Modifier).focusProperties { onEnter = { if (searching) cancelFocusChange() } }.focusGroup(), list,
             contentPadding = PaddingValues(bottom = insets.calculateBottomPadding() + 110.dp),
         ) {
             item(key = "hero") {
@@ -111,7 +121,8 @@ fun HomeScreen(state: HomeState, posture: Posture, actions: HomeActions, goHome:
         }
         // The dock is part of home, so it needs its own view of what's scrolling beneath it.
         CompositionLocalProvider(LocalHaze provides underDock) {
-            Dock(dock, active, actions) { dock.labels = true; scope.launch { list.animateScrollToItem(0) } }
+            AnimatedVisibility(searching, enter = fadeIn(tween(180)) + slideInVertically(tween(280)) { it / 8 }, exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 8 }) { search() }
+            Dock(dock, active, searching, state, actions) { dock.labels = true; scope.launch { list.animateScrollToItem(0) } }
         }
     }
 }

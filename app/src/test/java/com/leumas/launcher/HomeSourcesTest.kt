@@ -20,6 +20,7 @@ import com.leumas.launcher.data.media.CataloguesRepository
 import com.leumas.launcher.data.media.Manifest
 import com.leumas.launcher.data.media.ReleasesRepository
 import com.leumas.launcher.data.media.Title
+import com.leumas.launcher.data.media.MeeTubeItem
 import com.leumas.launcher.data.media.UploadsRepository
 import com.leumas.launcher.data.settings.HeroSource
 import com.leumas.launcher.data.settings.HomeRow
@@ -151,12 +152,25 @@ class HomeSourcesTest {
     @Test fun `a channel's feed gives its new videos`() {
         val (name, videos) = UploadsRepository.parse(
             """<?xml version="1.0"?><feed xmlns:yt="y" xmlns:media="m" xmlns="a"><yt:channelId>c</yt:channelId><title>Some Channel</title><published>2010-01-01T00:00:00+00:00</published>
-            <entry><id>yt:video:abcdefghijk</id><yt:videoId>abcdefghijk</yt:videoId><title>First &amp; best</title><published>2026-12-24T10:00:00+00:00</published>
+            <entry><id>yt:video:abcdefghijk</id><yt:videoId>abcdefghijk</yt:videoId><title>First &amp; best</title><link rel="alternate" href="https://www.youtube.com/shorts/abcdefghijk"/><published>2026-12-24T10:00:00+00:00</published>
             <media:group><media:title>First</media:title></media:group></entry></feed>""".byteInputStream(),
         )
         assertEquals("Some Channel", name)
         assertEquals("First & best", videos.single().title)
         assertEquals(1_798_106_400_000L, videos.single().published)
+        assertTrue(videos.single().short)
+    }
+
+    @Test fun `recommended videos are fresh, mixed, and new to you`() {
+        val now = 1_800_000_000_000L
+        fun video(id: String, days: Int, short: Boolean = false) = MeeTubeItem(id, id, "c", null, now - days * 86_400_000L, short)
+        val news = listOf(video("n0", 0), video("n1", 0), video("n2", 0), video("n3", 0), video("old", 90)) to 0
+        val liked = listOf(video("l1", 3), video("seen", 1), video("s", 0, short = true)) to 6
+        val row = UploadsRepository.mix(listOf(news, liked), setOf("seen"), now).map { it.videoId }
+        assertEquals("l1", row.first())
+        assertEquals(setOf("n0", "n1", "n2", "n3", "l1"), row.toSet())
+        // A busy channel gives way to a quieter one.
+        assertEquals(listOf("n0", "q", "n1"), UploadsRepository.mix(listOf(news, listOf(video("q", 2)) to 0), emptySet(), now).take(3).map { it.videoId })
     }
 
     @Test fun `the hero mixes its sources and follows the settings`() {

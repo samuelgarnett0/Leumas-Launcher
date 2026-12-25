@@ -8,6 +8,8 @@ import androidx.lifecycle.viewModelScope
 import com.leumas.launcher.LauncherApp
 import com.leumas.launcher.data.apps.InstalledApp
 import com.leumas.launcher.data.art.ArtCandidate
+import com.leumas.launcher.data.art.CoverArtRepository
+import com.leumas.launcher.data.art.PlayStore
 import com.leumas.launcher.data.db.AppEntity
 import com.leumas.launcher.data.db.ArtSlot
 import com.leumas.launcher.data.db.Category
@@ -18,6 +20,11 @@ import com.leumas.launcher.data.live.Team
 import com.leumas.launcher.data.media.MeeTubeConnector
 import com.leumas.launcher.data.media.NowPlayingListener
 import com.leumas.launcher.data.media.CatalogueLink
+import com.leumas.launcher.data.media.VideoTaste
+import com.leumas.launcher.data.media.Watched
+import com.leumas.launcher.data.search.Found
+import com.leumas.launcher.data.search.SearchSource
+import com.leumas.launcher.data.settings.DockItem
 import com.leumas.launcher.data.settings.Folder
 import com.leumas.launcher.data.settings.HeroSource
 import com.leumas.launcher.data.settings.HomeRow
@@ -29,7 +36,10 @@ import com.leumas.launcher.data.settings.tvGroups
 import com.leumas.launcher.data.db.TvGroup
 import com.leumas.launcher.data.settings.move
 import com.leumas.launcher.ui.home.heroMix
+import com.leumas.launcher.ui.search.SearchActions
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -46,6 +56,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
@@ -57,7 +68,7 @@ import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
 
-class LauncherViewModel(application: Application) : AndroidViewModel(application), HomeActions {
+class LauncherViewModel(application: Application) : AndroidViewModel(application), HomeActions, SearchActions {
     private val c = (application as LauncherApp).container
 
     /** What the hero shows: put there by its own cycle, or [byHand]. */
@@ -110,14 +121,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private data class Apps(val visible: List<HomeItem.App>, val binned: List<HomeItem.App>)
 
-    private val appCards = combine(installed, c.art.artwork) { apps, art ->
+    private val appCards = combine(installed, c.art.artwork, c.settings.settings.map { it.bannerLogos }.distinctUntilChanged()) { apps, art, logos ->
         val byApp = art.groupBy { it.packageName }
         val cards = apps.map { (app, saved) ->
             val mine = byApp[app.packageName].orEmpty().associateBy { it.slot }
             val grid = mine[ArtSlot.GRID.name]
+            val banner = mine[ArtSlot.HERO.name]
             HomeItem.App(
-                app, saved, grid?.localPath, mine[ArtSlot.HERO.name]?.localPath, mine[ArtSlot.LOGO.name]?.localPath,
+                app, saved, grid?.localPath, banner?.localPath, mine[ArtSlot.LOGO.name]?.localPath,
                 gridHasTitle = grid?.source == "SteamGridDB" || grid?.source == "Steam",
+                // Banners made for the Play Store, and those drawn here, already show the brand.
+                logoOnBanner = logos[app.packageName] ?: (banner?.source != PlayStore.NAME && banner?.source != CoverArtRepository.MADE),
             )
         }
         // Most opened first; the rest stay in name order.
@@ -167,7 +181,27 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     ) { query, (group, found), sources, (groups, logos), (total, loading) -> LiveBrowserState(query, groups, logos, group, found, sources, total, loading) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LiveBrowserState())
 
+    // ---- search
+
+    private val searchWords = MutableStateFlow("")
+    private val searchFound = MutableStateFlow(Found())
+    val search: StateFlow<SearchState> = combine(searchWords, searchFound, ::SearchState).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), SearchState())
+
+    override fun searchFor(words: String) { searchWords.value = words }
+
+    /** Leaves for an app's own search. */
+    override fun searchGoogle(words: String) = leave(c.search.openGoogle(words), "No app here can search the web")
+    override fun searchStore(words: String) = leave(c.search.openStore(words), "The Play Store can't be opened")
+    override fun searchMeeTube(words: String) { state.value.meeTubePackage?.let { leave(c.meeTube.openSearch(it, words), "MeeTube couldn't be opened") } }
+    private fun leave(ok: Boolean, trouble: String) { if (ok) _overlay.value = Overlay.None else say(trouble) }
+
     init {
+        combine(searchWords.map { it.trim() }.distinctUntilChanged(), partners.map { (s, _, meeTube) -> s.searchOff to meeTube }.distinctUntilChanged(), ::Pair)
+            .mapLatest { (words, use) ->
+                // One letter would match everything.
+                if (words.length < 2) searchFound.value = Found()
+                else c.search.look(words, SearchSource.entries.filterNot { it.name in use.first }.toSet(), use.second, searchFound.value).collect { searchFound.value = it }
+            }.launchIn(viewModelScope)
         // New apps, and apps whose artwork was reset, are looked up as soon as they appear.
         partners.map { it.second }.distinctUntilChanged().onEach { c.nuvio.match(it) }.launchIn(viewModelScope)
         // A group just put on the home screen has no listings yet.
@@ -255,6 +289,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private var foreground: Job? = null
 
+    /** What MeeTube's videos are chosen from; nothing when no place shows them. */
+    private val videoTaste = partners.flatMapLatest { (s, _, meeTube) ->
+        if (meeTube == null || (s.rows.none { !it.hidden && it.kind == RowKind.VIDEOS } && HeroSource.VIDEOS !in s.hero)) flowOf(VideoTaste())
+        else c.database.watching().of(meeTube).map { seen ->
+            VideoTaste(
+                s.follows, seen.mapNotNull { v -> v.subtitle?.substringBefore(" • ")?.trim()?.ifBlank { null }?.let { Watched(v.title, it) } },
+                s.teams.filter { it.family == "soccer" }.map { it.name }, s.videoTopics,
+            )
+        }
+    }.distinctUntilChanged()
+
     /** While the home screen is showing: the clock ticks, scores and channels stay fresh. */
     fun onShown() {
         foreground?.cancel()
@@ -267,7 +312,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             launch {
                 c.settings.settings.map { it.leagues to it.teams }.distinctUntilChanged().collectLatest { (leagues, teams) -> c.sports.refresh(leagues, teams) }
             }
-            launch { c.settings.settings.map { it.follows }.distinctUntilChanged().collectLatest { c.uploads.refresh(it) } }
+            launch {
+                videoTaste.collectLatest { taste ->
+                    while (true) {
+                        c.uploads.refresh(taste)
+                        delay(30 * 60_000)
+                    }
+                }
+            }
             launch {
                 // Only fetched when something will show it.
                 partners.map { (s, nuvio, _) -> nuvio != null && (s.rows.any { !it.hidden && it.kind in setOf(RowKind.NEW_RELEASES, RowKind.TOP_SHOWS, RowKind.TOP_FILMS) } || HeroSource.RELEASES in s.hero) }
@@ -283,7 +335,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                     it.state == GameState.LIVE || (it.state == GameState.UPCOMING && it.start < System.currentTimeMillis() + 60_000)
                 }
                 if (soon || minutes % 15 == 0) launch { c.settings.current().let { c.sports.refresh(it.leagues, it.teams) } }
-                if (minutes % 30 == 0) launch { c.uploads.refresh(c.settings.current().follows) }
             }
         }
     }
@@ -330,12 +381,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun show(overlay: Overlay) {
+        if (overlay == Overlay.Search) searchWords.value = ""
         if (overlay == Overlay.LiveTv) { liveQuery.value = ""; liveGroup.value = null }
         _overlay.value = overlay
     }
 
     override fun open(item: HomeItem) {
         val s = state.value
+        if (_overlay.value == Overlay.Search && item !is HomeItem.App) _overlay.value = Overlay.None
         when (item) {
             is HomeItem.App -> {
                 if (c.apps.launch(item.packageName)) _overlay.value = Overlay.None else say("${item.title} can't be opened")
@@ -397,7 +450,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     // ---- art picker
 
-    private var search: Job? = null
+    private var artSearch: Job? = null
     fun pickerSlot(slot: ArtSlot) = _picker.update { it?.copy(slot = slot, source = null) }
     fun pickerSource(source: String?) = _picker.update { it?.copy(source = source) }
     fun webArt(open: Boolean) = _picker.update { it?.copy(web = open) }
@@ -407,9 +460,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun findArt() {
         val p = _picker.value ?: return
-        search?.cancel()
+        artSearch?.cancel()
         _picker.update { it?.copy(loading = true, offline = false, results = emptyList(), source = null) }
-        search = viewModelScope.launch {
+        artSearch = viewModelScope.launch {
             val found = try {
                 c.art.browse(p.query.ifBlank { p.app.title }, p.app.packageName, p.app.category == Category.GAMING) { part ->
                     _picker.update { if (it?.app?.packageName == p.app.packageName) it.copy(results = part) else it }
@@ -429,11 +482,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val p = _picker.value ?: return
         _picker.update { it?.copy(saving = id) }
         viewModelScope.launch {
+            val slot = _picker.value?.slot
             val ok = save(p.app.packageName)
+            // A new banner starts afresh, with or without the logo in the picture.
+            if (ok && slot == ArtSlot.HERO) c.settings.update { it.copy(bannerLogos = it.bannerLogos - p.app.packageName) }
             _picker.update { it?.copy(saving = null) }
             say(if (ok) "Artwork saved for ${p.app.title}" else "That picture couldn't be read")
         }
     }
+
+    fun logoOnBanner(app: HomeItem.App, on: Boolean) = saveSettings { it.copy(bannerLogos = it.bannerLogos + (app.packageName to on)) }
 
     fun resetArt() {
         val p = _picker.value ?: return
@@ -481,6 +539,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
         say("Reading the backup…")
         viewModelScope.launch { say(c.liveTv.importBackup(uri)) }
+    }
+
+    // ---- the bottom bar
+
+    fun editDock(change: (List<DockItem>) -> List<DockItem>) = saveSettings { s -> s.copy(dock = change(s.dock).take(DockItem.MOST).ifEmpty { s.dock }) }
+    fun editDockItem(id: String, change: (DockItem) -> DockItem) = editDock { items -> items.map { if (it.id == id) change(it) else it } }
+
+    /** A picture from the phone as a button's icon, kept here small. */
+    fun dockPicture(id: String, uri: Uri) {
+        viewModelScope.launch {
+            val path = withContext(Dispatchers.IO) { smallPicture(getApplication(), uri, java.io.File(getApplication<Application>().filesDir, "dock")) }
+                ?: return@launch say("That picture couldn't be read")
+            c.settings.update { s -> s.copy(dock = s.dock.map { if (it.id == id) it.copy(icon = path) else it }) }
+            // Pictures no button wears any more.
+            val used = c.settings.current().dock.map { it.icon }.toSet()
+            withContext(Dispatchers.IO) { java.io.File(path).parentFile?.listFiles()?.filter { it.path !in used }?.forEach { it.delete() } }
+        }
     }
 
     fun saveSettings(change: (LauncherSettings) -> LauncherSettings) { viewModelScope.launch { c.settings.update(change) } }
@@ -540,3 +615,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             .map { it.packageName to it.title }
     }
 }
+
+/** Saves a square-ish copy no larger than an icon needs; null when it isn't a picture. */
+private fun smallPicture(context: android.content.Context, uri: Uri, folder: java.io.File): String? = runCatching {
+    val picture = android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+        decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
+        val scale = 192f / minOf(info.size.width, info.size.height)
+        if (scale < 1f) decoder.setTargetSize((info.size.width * scale).toInt().coerceAtLeast(1), (info.size.height * scale).toInt().coerceAtLeast(1))
+    }
+    folder.mkdirs()
+    val file = java.io.File(folder, java.util.UUID.randomUUID().toString() + ".png")
+    file.outputStream().use { picture.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+    file.path
+}.getOrNull()

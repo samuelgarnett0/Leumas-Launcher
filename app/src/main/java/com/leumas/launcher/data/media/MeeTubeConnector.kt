@@ -5,6 +5,8 @@ import android.content.Context
 import android.content.Intent
 import android.media.browse.MediaBrowser
 import android.net.Uri
+import android.os.Bundle
+import android.support.v4.media.MediaBrowserCompat
 import com.leumas.launcher.data.apps.seamless
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -15,7 +17,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /** A video or song offered by MeeTube. */
-data class MeeTubeItem(val videoId: String, val title: String, val subtitle: String?, val art: String?, val published: Long = 0)
+data class MeeTubeItem(val videoId: String, val title: String, val subtitle: String?, val art: String?, val published: Long = 0, val short: Boolean = false)
 
 /**
  * MeeTube's shelves, read through the media library it offers to car screens and other media
@@ -84,10 +86,46 @@ class MeeTubeConnector(private val context: Context) {
         }
     }.orEmpty()
 
+    /**
+     * Songs for [words], from MeeTube itself: the search it offers car screens. Android's own media browser can't
+     * search, so this uses the compatible one.
+     */
+    suspend fun search(pkg: String, words: String): List<MeeTubeItem> {
+        val service = browserService(pkg) ?: return emptyList()
+        return withTimeoutOrNull(12_000) {
+            withContext(Dispatchers.Main) {
+                var browser: MediaBrowserCompat? = null
+                try {
+                    val connected = suspendCancellableCoroutine { done ->
+                        browser = MediaBrowserCompat(context, service, object : MediaBrowserCompat.ConnectionCallback() {
+                            override fun onConnected() { if (done.isActive) done.resume(true) }
+                            override fun onConnectionFailed() { if (done.isActive) done.resume(false) }
+                            override fun onConnectionSuspended() { if (done.isActive) done.resume(false) }
+                        }, null).also { it.connect() }
+                    }
+                    val b = browser
+                    if (!connected || b == null) return@withContext emptyList()
+                    suspendCancellableCoroutine { done ->
+                        b.search(words, null, object : MediaBrowserCompat.SearchCallback() {
+                            override fun onSearchResult(query: String, extras: Bundle?, items: MutableList<MediaBrowserCompat.MediaItem>) {
+                                if (done.isActive) done.resume(items.mapNotNull { toItem(it.mediaId, it.description.title, it.description.subtitle, it.description.iconUri) }.distinctBy { it.videoId }.take(20))
+                            }
+                            override fun onError(query: String, extras: Bundle?) { if (done.isActive) done.resume(emptyList()) }
+                        })
+                    }
+                } finally {
+                    browser?.disconnect()
+                }
+            }
+        }.orEmpty()
+    }
+
+    private fun toItem(mediaId: String?, title: CharSequence?, subtitle: CharSequence?, art: Uri?): MeeTubeItem? =
+        videoId(mediaId)?.let { id -> title?.let { MeeTubeItem(id, it.toString(), subtitle?.toString(), artLink(art)) } }
+
     private fun toItem(item: MediaBrowser.MediaItem): MeeTubeItem? {
-        val id = videoId(item.mediaId) ?: return null
         val d = item.description
-        return MeeTubeItem(id, d.title?.toString() ?: return null, d.subtitle?.toString(), artLink(d.iconUri))
+        return toItem(item.mediaId, d.title, d.subtitle, d.iconUri)
     }
 
     fun openVideo(pkg: String, videoId: String): Boolean = view(pkg, "https://www.youtube.com/watch?v=$videoId")
@@ -115,6 +153,7 @@ class MeeTubeConnector(private val context: Context) {
 
     companion object {
         val KNOWN = listOf("io.yash.meetube", "io.yash.meetube.debug", "io.github.harshsinghalh.meetube")
+        fun isMeeTube(pkg: String) = pkg in KNOWN || pkg.endsWith(".meetube")
         private const val RECENTS = "rec"
         private val ID = Regex("[A-Za-z0-9_-]{11}")
 

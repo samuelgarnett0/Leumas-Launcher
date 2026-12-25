@@ -110,6 +110,7 @@ interface AppStoreApi {
 data class AppStoreApp(
     val trackName: String = "",
     val sellerName: String = "",
+    val artworkUrl512: String? = null,
     val bundleId: String = "",
     val screenshotUrls: List<String> = emptyList(),
     val ipadScreenshotUrls: List<String> = emptyList(),

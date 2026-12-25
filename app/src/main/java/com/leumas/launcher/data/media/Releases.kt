@@ -23,6 +23,9 @@ interface CinemetaApi {
 
     @GET("catalog/{type}/top.json")
     suspend fun popular(@Path("type") type: String): Catalogue
+
+    @GET("catalog/{type}/top/search={words}.json")
+    suspend fun search(@Path("type") type: String, @Path("words") words: String): Catalogue
 }
 
 @Serializable data class Catalogue(val metas: List<Title> = emptyList())

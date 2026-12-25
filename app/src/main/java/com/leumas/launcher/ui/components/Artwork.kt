@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -133,9 +134,24 @@ fun BrandArt(app: HomeItem.App, modifier: Modifier = Modifier) {
     }
 }
 
-/** The wide backdrop for an app. Without [logo] room is left below for the hero's own title. */
+/** A wide card for an app: its banner with the logo on top, or its icon when it has no logo. Without a banner, a brand card. */
 @Composable
-fun HeroArt(app: HomeItem.App, modifier: Modifier = Modifier, logo: Boolean = true, underBar: Boolean = false) {
+fun BannerArt(app: HomeItem.App, modifier: Modifier = Modifier) {
+    if (app.hero == null) return BrandArt(app, modifier)
+    Box(modifier.mesh(accentOf(app.saved.accent)), Alignment.Center) {
+        AsyncImage(artModel(app.hero), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        if (app.logoOnBanner) {
+            // Darkest behind the logo, so it reads on any picture and the edges keep their colour.
+            Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Black.copy(alpha = 0.22f)))))
+            if (app.logo != null) AsyncImage(artModel(app.logo), app.title, Modifier.fillMaxWidth(0.66f).fillMaxHeight(0.5f), contentScale = ContentScale.Fit)
+            else AsyncImage(AppIcon(app.packageName), app.title, Modifier.fillMaxHeight(0.46f).aspectRatio(1f).clip(RoundedCornerShape(14.dp)))
+        }
+    }
+}
+
+/** The wide backdrop for an app. Without [logo] room is left below for the hero's own title; [low] when it's far wider than tall. */
+@Composable
+fun HeroArt(app: HomeItem.App, modifier: Modifier = Modifier, logo: Boolean = true, low: Boolean = false) {
     val accent = accentOf(app.saved.accent)
     Box(modifier.mesh(accent)) {
         when {
@@ -146,14 +162,14 @@ fun HeroArt(app: HomeItem.App, modifier: Modifier = Modifier, logo: Boolean = tr
                 Box(Modifier.fillMaxSize().background(Ink.copy(alpha = 0.25f)))
                 AsyncImage(
                     artModel(app.grid), null,
-                    (if (logo) Modifier.align(Alignment.CenterEnd).padding(end = 20.dp).fillMaxHeight(0.8f) else Modifier.align(BiasAlignment(0f, if (underBar) -0.25f else -0.6f)).fillMaxHeight(if (underBar) 0.36f else 0.47f))
+                    (if (logo) Modifier.align(Alignment.CenterEnd).padding(end = 20.dp).fillMaxHeight(0.8f) else Modifier.align(BiasAlignment(0f, if (low) -0.62f else -0.6f)).fillMaxHeight(if (low) 0.36f else 0.47f))
                         .shadow(28.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)),
                     contentScale = ContentScale.FillHeight,
                 )
             }
             else -> Box(Modifier.fillMaxSize()) {
                 IconHaze(app)
-                Box(if (logo) Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.42f) else Modifier.align(BiasAlignment(0f, if (underBar) -0.2f else -0.55f)).size(if (underBar) 150.dp else 210.dp)) { IconUnderGlass(app, 0.5f) }
+                Box(if (logo) Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.42f) else Modifier.align(BiasAlignment(0f, if (low) -0.6f else -0.55f)).size(if (low) 150.dp else 210.dp)) { IconUnderGlass(app, 0.5f) }
             }
         }
     }

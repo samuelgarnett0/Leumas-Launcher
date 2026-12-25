@@ -9,6 +9,9 @@ import coil3.disk.DiskCache
 import coil3.disk.directory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.leumas.launcher.data.art.TitleMatch
+import com.leumas.launcher.data.media.CinemetaApi
+import com.leumas.launcher.data.search.SearchRepository
 import com.leumas.launcher.data.apps.AppRepository
 import com.leumas.launcher.data.apps.Widgets
 import com.leumas.launcher.data.art.ArtApis
@@ -93,7 +96,11 @@ class AppContainer(context: Context) {
     val sports = SportsRepository(api("https://site.api.espn.com/"))
     val nuvio = NuvioLinks(app, settings)
     val meeTube = MeeTubeConnector(app)
-    val uploads = UploadsRepository(http)
+    val uploads = UploadsRepository(app, http, api("https://www.wikidata.org/"))
     val catalogues = CataloguesRepository(api("https://v3-cinemeta.strem.io/"))
-    val releases = ReleasesRepository(api("https://v3-cinemeta.strem.io/"))
+    private val cinemeta: CinemetaApi = api("https://v3-cinemeta.strem.io/")
+    val releases = ReleasesRepository(cinemeta)
+    val search = SearchRepository(app, api("https://www.google.com/"), api("https://itunes.apple.com/"), cinemeta, meeTube) { words ->
+        liveTv.search(words, null, starred = false).filter { TitleMatch.normalise(words) in TitleMatch.normalise(it.name) }.take(20)
+    }
 }

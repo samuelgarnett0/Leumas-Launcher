@@ -18,6 +18,7 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performClick
@@ -45,6 +46,7 @@ import coil3.request.allowHardware
 import coil3.request.crossfade
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -74,6 +76,7 @@ class WholeAppTest {
             val info = mock(LauncherActivityInfo::class.java)
             `when`(info.componentName).thenReturn(component)
             `when`(info.label).thenReturn(name)
+            `when`(info.getIcon(org.mockito.ArgumentMatchers.anyInt())).thenReturn(android.graphics.drawable.ColorDrawable(0xFF2E7DFF.toInt()))
             `when`(info.applicationInfo).thenReturn(ApplicationInfo().apply { packageName = component.packageName; category = kind })
             launcherApps.addActivity(Process.myUserHandle(), info)
         }
@@ -115,6 +118,48 @@ class WholeAppTest {
     @Test @Config(qualifiers = "w932dp-h704dp-land-420dpi") fun `every screen opens, unfolded`() = tour("unfolded")
     @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `every screen opens, folded`() = tour("folded")
 
+    @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `search comes up from the dock, and a row can be switched off`() {
+        val hint = "Search apps, the web and more"
+        compose.onNodeWithContentDescription("Search").performClick(); compose.waitForIdle()
+        compose.onNodeWithContentDescription(hint).assertIsDisplayed()
+        vm.searchFor("brav"); compose.waitForIdle()
+        until { compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Bravo Game")).fetchSemanticsNodes().isNotEmpty() }
+        assertTrue(compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Alpha Video")).fetchSemanticsNodes().isEmpty())
+        compose.onNodeWithText("Google").assertExists()
+        vm.saveSettings { it.copy(searchOff = setOf("GOOGLE")) }
+        until { compose.onAllNodes(androidx.compose.ui.test.hasText("Google")).fetchSemanticsNodes().isEmpty() }
+        // The same button puts it away, and it starts empty next time.
+        compose.onNodeWithContentDescription("Search").performClick(); compose.waitForIdle()
+        until { vm.overlay.value == Overlay.None }
+        vm.show(Overlay.Search); until { vm.search.value.words.isEmpty() }
+        vm.back(); assertEquals(Overlay.None, vm.overlay.value)
+    }
+
+    @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `the bottom bar can be changed`() {
+        fun tab(name: String) = compose.onNodeWithContentDescription(name)
+        fun find(text: String) = compose.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToNode(hasText(text)).let { compose.onNodeWithText(text) }
+        fun dock() = vm.state.value.settings.dock
+        tab("Library").performTouchInput { longClick() }; compose.waitForIdle()
+        assertEquals(Overlay.Dock, vm.overlay.value)
+        tab("Library").performClick(); compose.waitForIdle()
+        compose.onNodeWithText("Move left").performClick()
+        until { dock()[1].action.name == "LIBRARY" }
+        find("From phone"); tab("Rocket icon").performScrollTo().performClick()
+        until { dock()[1].icon == "Rocket" }
+        shoot("dock-editor")
+        find("Remove").performScrollTo().performClick()
+        until { dock().size == 5 }
+        // The next one along is being changed now: Search.
+        find("Add a button").performScrollTo().performClick()
+        until { dock().size == 6 && dock()[2].action.name == "LIBRARY" }
+        val app = vm.state.value.apps.first()
+        find(app.title).performScrollTo().performClick()
+        until { dock()[2].target == app.packageName }
+        shoot("dock-editor-app")
+        find("Put the usual bar back").performScrollTo().performClick()
+        until { dock() == com.leumas.launcher.data.settings.DockItem.START }
+    }
+
     private fun settle() = repeat(15) { compose.waitForIdle(); shadowOf(Looper.getMainLooper()).idle(); Thread.sleep(100) }
 
     private fun picking(tag: String) {
@@ -134,6 +179,10 @@ class WholeAppTest {
         settle()
         compose.onNode(androidx.compose.ui.test.hasScrollToIndexAction() and androidx.compose.ui.test.hasAnyDescendant(androidx.compose.ui.test.hasText("Search the web"))).performScrollToIndex(2)
         settle(); shoot("picker-scrolled-$tag")
+        // One drawn here has the brand in it, so the logo stays off until it's asked for.
+        assertEquals(false, app().logoOnBanner)
+        vm.logoOnBanner(app(), true); until { app().logoOnBanner }
+        settle(); shoot("picker-banner-logo-$tag")
         val before = app().logo
         vm.webArt(true); compose.waitForIdle()
         compose.onNodeWithText("Google Images").assertExists()

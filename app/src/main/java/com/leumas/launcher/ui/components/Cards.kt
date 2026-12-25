@@ -150,13 +150,14 @@ fun ReleaseCard(item: HomeItem.Release, rank: Int?, tag: String?, selected: Bool
 @Composable
 private fun WideCard(
     title: String, subtitle: String?, selected: Boolean, glow: Color, onClick: () -> Unit, modifier: Modifier, onFocused: () -> Unit,
-    onLongClick: (() -> Unit)? = null, badge: String? = null, live: Boolean = false, progress: Float? = null, art: @Composable BoxScope.() -> Unit,
+    onLongClick: (() -> Unit)? = null, badge: String? = null, live: Boolean = false, progress: Float? = null, logo: (@Composable () -> Unit)? = null, art: @Composable BoxScope.() -> Unit,
 ) = LiftCard(listOfNotNull(badge, title, subtitle).joinToString(", "), selected, glow, onClick, modifier, 12.dp, onLongClick, onFocused) {
     art()
     Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.86f))))
     if (badge != null) Badge(badge, live, Modifier.align(Alignment.TopEnd).padding(7.dp))
     Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 11.dp, vertical = 8.dp)) {
-        Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (logo != null) logo()
+        else Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (!subtitle.isNullOrBlank()) {
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -181,8 +182,16 @@ fun Badge(text: String, live: Boolean, modifier: Modifier = Modifier) {
 
 @Composable
 fun AppCapsule(app: HomeItem.App, subtitle: String?, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier, onFocused: () -> Unit = {}, brand: Boolean = false) =
-    if (brand) LiftCard(app.title, selected, accentOf(app.saved.accent), onClick, modifier, 12.dp, onLongClick, onFocused) { BrandArt(app, Modifier.matchParentSize()) }
-    else WideCard(app.title, subtitle, selected, accentOf(app.saved.accent), onClick, modifier, onFocused, onLongClick) { HeroArt(app, Modifier.fillMaxSize()) }
+    if (brand) LiftCard(app.title, selected, accentOf(app.saved.accent), onClick, modifier, 12.dp, onLongClick, onFocused) { BannerArt(app, Modifier.matchParentSize()) }
+    else WideCard(
+        app.title, subtitle, selected, accentOf(app.saved.accent), onClick, modifier, onFocused, onLongClick,
+        // The logo in place of the name; nothing when the banner already shows it.
+        logo = when {
+            app.hero != null && !app.logoOnBanner -> ({})
+            app.logo != null -> ({ AsyncImage(artModel(app.logo), null, Modifier.padding(bottom = 4.dp).fillMaxWidth(0.6f).height(34.dp), contentScale = ContentScale.Fit, alignment = Alignment.BottomStart) })
+            else -> null
+        },
+    ) { HeroArt(app, Modifier.fillMaxSize()) }
 
 @Composable
 fun WatchingCard(item: HomeItem.Watching, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, onFocused: () -> Unit = {}) {
@@ -208,7 +217,7 @@ fun FolderCard(item: HomeItem.Folder, onClick: () -> Unit, onLongClick: () -> Un
     val cover = item.apps.firstOrNull { it.packageName == item.folder.cover }
     LiftCard("${item.title}, folder", false, Periwinkle, onClick, modifier, 12.dp, onLongClick) {
         if (cover != null) {
-            if (named || cover.grid == null) BrandArt(cover, Modifier.matchParentSize()) else PosterArt(cover, Modifier.matchParentSize(), caption = false)
+            if (named || cover.grid == null) BannerArt(cover, Modifier.matchParentSize()) else PosterArt(cover, Modifier.matchParentSize(), caption = false)
         } else Box(Modifier.matchParentSize().mesh(channelColor(item.title)), Alignment.Center) {
             Column(Modifier.padding(bottom = if (named) 16.dp else 0.dp), Arrangement.spacedBy(8.dp)) {
                 item.apps.take(4).chunked(if (named) 4 else 2).forEach { line ->

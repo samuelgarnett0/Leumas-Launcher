@@ -25,6 +25,7 @@ import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Image
@@ -66,6 +67,7 @@ import com.leumas.launcher.ui.components.CentredNote
 import com.leumas.launcher.ui.components.GlassField
 import com.leumas.launcher.ui.components.GlassIconButton
 import com.leumas.launcher.ui.components.Pill
+import com.leumas.launcher.ui.components.BannerArt
 import com.leumas.launcher.ui.components.PosterArt
 import com.leumas.launcher.ui.components.glass
 import com.leumas.launcher.ui.theme.Periwinkle
@@ -92,7 +94,9 @@ fun ArtPickerSheet(picker: PickerState, state: HomeState, posture: Posture, vm: 
         Arrangement.spacedBy(12.dp),
     ) {
         Row(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
-            PosterArt(app, Modifier.size(58.dp, 87.dp).clip(RoundedCornerShape(12.dp)), caption = false)
+            // As it looks on a card.
+            if (picker.slot == ArtSlot.GRID) PosterArt(app, Modifier.size(58.dp, 87.dp).clip(RoundedCornerShape(12.dp)), caption = false)
+            else BannerArt(app, Modifier.size(155.dp, 87.dp).clip(RoundedCornerShape(12.dp)))
             Column(Modifier.weight(1f)) {
                 Text("Change artwork", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(app.title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -138,6 +142,7 @@ fun ArtPickerSheet(picker: PickerState, state: HomeState, posture: Posture, vm: 
             )
             Chips {
                 ArtSlot.entries.forEach { slot -> Pill(slot.label, selected = picker.slot == slot) { vm.pickerSlot(slot) } }
+                if (picker.slot != ArtSlot.GRID && app.hero != null) Pill("Logo over banner", icon = if (app.logoOnBanner) Icons.Rounded.Check else null, selected = app.logoOnBanner) { vm.logoOnBanner(app, !app.logoOnBanner) }
                 Pill("Search the web", icon = Icons.Rounded.Language) { vm.webArt(true) }
                 Pill("From phone", icon = Icons.Rounded.Image) { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
                 Pill("Paste a link", icon = Icons.Rounded.Link) { link = if (link == null) "" else null }

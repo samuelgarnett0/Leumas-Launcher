@@ -14,15 +14,11 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import com.leumas.launcher.data.art.TitleMatch
@@ -44,8 +40,6 @@ import com.leumas.launcher.ui.components.PosterCard
 fun DrawerScreen(state: HomeState, posture: Posture, actions: HomeActions, start: Overlay.Drawer = Overlay.Drawer()) = OverlayScaffold {
     var query by rememberSaveable { mutableStateOf("") }
     var category by rememberSaveable { mutableStateOf(start.category) }
-    val typing = remember { FocusRequester() }
-    LaunchedEffect(start) { if (start.search) runCatching { typing.requestFocus() } }
     val wanted = TitleMatch.normalise(query)
     val shown = state.apps
         .filter { category == null || it.category == category }
@@ -58,7 +52,7 @@ fun DrawerScreen(state: HomeState, posture: Posture, actions: HomeActions, start
     Column(Modifier.fillMaxSize().padding(top = 10.dp), Arrangement.spacedBy(12.dp)) {
         OverlayBar("All apps", { actions.show(Overlay.None) }, Modifier.padding(horizontal = side))
         GlassField(
-            query, { query = it }, "Search ${state.apps.size} apps", Modifier.padding(horizontal = side).focusRequester(typing), Icons.Rounded.Search,
+            query, { query = it }, "Search ${state.apps.size} apps", Modifier.padding(horizontal = side), Icons.Rounded.Search,
             action = ImeAction.Go, onDone = { if (query.isNotBlank()) shown.firstOrNull()?.let(actions::open) },
         )
         LazyRow(contentPadding = PaddingValues(horizontal = side), horizontalArrangement = Arrangement.spacedBy(9.dp)) {

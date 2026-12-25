@@ -140,9 +140,10 @@ interface TvDao {
 @Dao
 interface WatchingDao {
     @Query("SELECT * FROM watching ORDER BY updatedAt DESC LIMIT 20") fun observe(): Flow<List<WatchingEntity>>
+    @Query("SELECT * FROM watching WHERE packageName = :pkg ORDER BY updatedAt DESC") fun of(pkg: String): Flow<List<WatchingEntity>>
     @Upsert suspend fun put(item: WatchingEntity)
     @Query("DELETE FROM watching WHERE id = :id") suspend fun delete(id: String)
-    @Query("DELETE FROM watching WHERE id NOT IN (SELECT id FROM watching ORDER BY updatedAt DESC LIMIT 40)") suspend fun trim()
+    @Query("DELETE FROM watching WHERE id NOT IN (SELECT id FROM watching ORDER BY updatedAt DESC LIMIT 200)") suspend fun trim()
 }
 
 @Database(

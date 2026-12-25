@@ -62,7 +62,7 @@ class LiveServicesTest {
         assertTrue(!c.catalogues.titles(comedies).isNullOrEmpty())
 
         val channel = c.uploads.find("@GoogleDevelopers")!!
-        c.uploads.refresh(listOf(channel))
+        c.uploads.refresh(com.leumas.launcher.data.media.VideoTaste(listOf(channel)))
         println("$channel: " + c.uploads.videos.value.take(3).joinToString { it.title })
         assertTrue(c.uploads.videos.value.isNotEmpty())
     }
@@ -97,5 +97,23 @@ class LiveServicesTest {
         assertTrue(ArtSlot.entries.all { slot -> found.any { it.slot == slot } })
         val banner = found.first { it.source == "Google Play" && it.slot == ArtSlot.HERO }
         println("play banner saved: " + c.art.pin("com.anthropic.claude", banner))
+    }
+
+    @Test fun `videos are recommended`() = runBlocking {
+        fun w(channel: String) = com.leumas.launcher.data.media.Watched("x", channel)
+        suspend fun show(name: String, taste: com.leumas.launcher.data.media.VideoTaste) {
+            c.uploads.refresh(taste)
+            println("videos $name: ${c.uploads.videos.value.size} " + c.uploads.videos.value.take(14).joinToString { "${it.subtitle}: ${it.title.take(28)}" })
+        }
+        show("new", com.leumas.launcher.data.media.VideoTaste(topics = com.leumas.launcher.data.settings.LauncherSettings().videoTopics))
+        show("learned", com.leumas.launcher.data.media.VideoTaste(watched = listOf("GothamChess", "Marques Brownlee", "No Such Channel Qzx").map(::w), clubs = listOf("Chelsea", "Arsenal")))
+    }
+
+    @Test fun `search answers`() = runBlocking {
+        for (words in listOf("the bear", "arsenal", "duolingo")) {
+            var done = com.leumas.launcher.data.search.Found()
+            c.search.look(words, com.leumas.launcher.data.search.SearchSource.entries.toSet(), null, done).collect { done = it }
+            println("search $words: google=${done.google} store=${done.store.take(4).map { it.name }} titles=${done.titles.take(5).map { it.name + " " + it.type }}")
+        }
     }
 }

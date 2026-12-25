@@ -46,6 +46,8 @@ import com.leumas.launcher.ui.folder.FolderEditScreen
 import com.leumas.launcher.ui.folder.FolderScreen
 import com.leumas.launcher.ui.home.HomeScreen
 import com.leumas.launcher.ui.live.LiveBrowserScreen
+import com.leumas.launcher.ui.search.SearchPanel
+import com.leumas.launcher.ui.settings.DockScreen
 import com.leumas.launcher.ui.settings.RowScreen
 import com.leumas.launcher.ui.settings.SettingsScreen
 import com.leumas.launcher.ui.sorter.SorterScreen
@@ -80,13 +82,17 @@ fun LauncherRoot(vm: LauncherViewModel, posture: Posture, system: SystemHooks) {
     CompositionLocalProvider(LocalContentColor provides Color.White, LocalHaze provides haze) {
         Box(Modifier.fillMaxSize()) {
             // Behind an overlay, home is only a picture: no D-pad focus, nothing read aloud.
-            val covered = overlay != Overlay.None || picker != null
+            val searching = overlay == Overlay.Search
+            val covered = (overlay != Overlay.None && !searching) || picker != null
             Box(
                 Modifier.fillMaxSize().hazeSource(haze)
                     .then(if (covered) Modifier.clearAndSetSemantics { } else Modifier)
                     .focusProperties { onEnter = { if (covered) cancelFocusChange() } }.focusGroup(),
             ) {
-                HomeScreen(state, posture, vm, vm.goHome, active = overlay == Overlay.None)
+                HomeScreen(state, posture, vm, vm.goHome, active = overlay == Overlay.None, searching = searching) {
+                    val search by vm.search.collectAsStateWithLifecycle()
+                    SearchPanel(state, search, posture, vm, vm)
+                }
             }
 
             // It keeps what it was opened with while it fades away.
@@ -105,6 +111,7 @@ fun LauncherRoot(vm: LauncherViewModel, posture: Posture, system: SystemHooks) {
             (overlay as? Overlay.FolderEdit)?.let { folder[0] = it.id }
             FullOverlay(overlay is Overlay.Folder) { FolderScreen(folder[0], state, posture, vm) }
             FullOverlay(overlay is Overlay.FolderEdit) { FolderEditScreen(folder[0], state, posture, vm) }
+            FullOverlay(overlay == Overlay.Dock) { DockScreen(state, posture, vm) }
             FullOverlay(overlay is Overlay.Row) { RowScreen(row[0], state, posture, system, vm) }
             FullOverlay(overlay == Overlay.Settings) {
                 val live by vm.liveBrowser.collectAsStateWithLifecycle()

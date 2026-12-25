@@ -56,6 +56,8 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.leumas.launcher.data.media.VideoTopic
+import com.leumas.launcher.data.search.SearchSource
 import com.leumas.launcher.ui.components.glass
 import com.leumas.launcher.ui.sorter.BinRow
 import com.leumas.launcher.ui.theme.Ink
@@ -73,6 +75,7 @@ fun SettingsScreen(state: HomeState, live: LiveBrowserState, posture: Posture, s
             item { HomeSection(state, system, vm) }
             item { HeroSection(state, vm) }
             item { RowsSection(state, vm) }
+            item { SearchSection(state, vm) }
             item { ArtSection(state, system, vm) }
             item { LiveSection(state, live, vm) }
             item { SportSection(state, vm) }
@@ -93,9 +96,10 @@ private fun HomeSection(state: HomeState, system: SystemHooks, vm: LauncherViewM
 ) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
         Pill(if (system.isDefaultHome) "Change home app" else "Make it my home screen", selected = !system.isDefaultHome) { system.askToBeHome() }
+        Pill("Bottom bar") { vm.show(Overlay.Dock) }
         Pill(if (state.unsorted > 0) "Sort ${state.unsorted} apps" else "App sorter") { vm.show(Overlay.Sorter) }
     }
-    Note("Hold any app for its artwork, category and favourite star. Swipe the top banner to move through it.")
+    Note("Hold any app for its artwork, category and favourite star. Hold the bottom bar to change its buttons. Swipe the top banner to move through it.")
 }
 
 @Composable
@@ -113,6 +117,18 @@ private fun HeroSection(state: HomeState, vm: LauncherViewModel) = Section(
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         listOf(5, 8, 15, 30, 0).forEach { n ->
             Pill(if (n == 0) "Don't change" else "$n seconds", selected = s.heroSeconds == n) { vm.saveSettings { it.copy(heroSeconds = n) } }
+        }
+    }
+}
+
+@Composable
+private fun SearchSection(state: HomeState, vm: LauncherViewModel) = Section(
+    "Search", "Your apps always come first. What you type is sent to the services behind the rows you leave on.",
+) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SearchSource.entries.forEach { source ->
+            val on = source.name !in state.settings.searchOff
+            Pill(source.label, selected = on) { vm.saveSettings { it.copy(searchOff = if (on) it.searchOff + source.name else it.searchOff - source.name) } }
         }
     }
 }
@@ -303,7 +319,16 @@ private fun MediaSection(state: HomeState, system: SystemHooks, vm: LauncherView
     Pill(if (system.canSeeMedia) "Allowed. Manage" else "Allow Continue Watching", selected = !system.canSeeMedia) { system.askToSeeMedia() }
     if (state.meeTubePackage != null) {
         var channel by remember { mutableStateOf("") }
-        Note("MeeTube Music fills itself from the app. MeeTube can't share your subscriptions, so add channels here to see their new videos.")
+        Note(
+            "MeeTube doesn't share its Recommended page or your subscriptions, so the MeeTube row makes its own: new videos from channels you " +
+                "watch (once Continue Watching is allowed), clubs you follow, channels you add below, and these subjects.",
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            VideoTopic.entries.forEach { topic ->
+                val on = topic in state.settings.videoTopics
+                Pill(topic.label, selected = on) { vm.saveSettings { it.copy(videoTopics = if (on) it.videoTopics - topic else it.videoTopics + topic) } }
+            }
+        }
         GlassField(channel, { channel = it }, "YouTube channel link or @name", link = true)
         Pill("Follow channel", enabled = channel.isNotBlank()) { vm.follow(channel); channel = "" }
         if (state.settings.follows.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -503,31 +503,31 @@ class CoverArtRepository(
         }
     }
 
-    private companion object {
-        const val TAG = "CoverArt"
+    companion object {
+        private const val TAG = "CoverArt"
         /** Goes up when sources are added. */
-        const val SOURCES = 2
-        const val SGDB = "SteamGridDB"
+        private const val SOURCES = 2
+        private const val SGDB = "SteamGridDB"
         const val MADE = "Made for you"
-        const val RETRY_MS = 11L * 60_000
-        const val RECHECK_MS = 14L * 24 * 3_600_000
-        const val MAX_BYTES = 25L * 1024 * 1024
-        const val LOGO = "P154"
-        const val IMAGE = "P18"
-        const val STEAM_ID = "P1733"
+        private const val RETRY_MS = 11L * 60_000
+        private const val RECHECK_MS = 14L * 24 * 3_600_000
+        private const val MAX_BYTES = 25L * 1024 * 1024
+        private const val LOGO = "P154"
+        private const val IMAGE = "P18"
+        private const val STEAM_ID = "P1733"
 
-        fun shapeOf(width: Int, height: Int): ArtSlot? = when {
+        private fun shapeOf(width: Int, height: Int): ArtSlot? = when {
             height >= width * 1.2 -> ArtSlot.GRID
             width >= height * 1.4 -> ArtSlot.HERO
             else -> null
         }
 
-        fun Map<String, List<JsonObject>>.texts(property: String): List<String> = this[property].orEmpty().mapNotNull { claim ->
+        private fun Map<String, List<JsonObject>>.texts(property: String): List<String> = this[property].orEmpty().mapNotNull { claim ->
             val value = (claim["mainsnak"] as? JsonObject)?.get("datavalue") as? JsonObject
             (value?.get("value") as? JsonPrimitive)?.contentOrNull
         }.asReversed() // the newest logo is usually listed last
 
-        fun Map<String, List<JsonObject>>.text(property: String): String? = texts(property).lastOrNull()
+        private fun Map<String, List<JsonObject>>.text(property: String): String? = texts(property).lastOrNull()
     }
 }
 

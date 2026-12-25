@@ -24,6 +24,8 @@ sealed interface HomeItem {
         val grid: String? = null, val hero: String? = null, val logo: String? = null,
         /** Game posters already carry the title in the picture; others get the logo laid over them. */
         val gridHasTitle: Boolean = false,
+        /** Whether wide cards lay the logo over the banner; some banners have it in the picture. */
+        val logoOnBanner: Boolean = true,
     ) : HomeItem {
         override val key get() = "app:${app.packageName}"
         override val title get() = saved.customName ?: app.label
@@ -71,13 +73,17 @@ sealed interface HomeItem {
 
 sealed interface Overlay {
     data object None : Overlay
-    /** Every app; [category] to start with one kind, [search] to start typing. */
-    data class Drawer(val category: Category? = null, val search: Boolean = false) : Overlay
+    /** Every app; [category] to start with one kind. */
+    data class Drawer(val category: Category? = null) : Overlay
+    /** The search bar, up from the dock, with its results above it. Home stays underneath. */
+    data object Search : Overlay
     data object Settings : Overlay
     /** One carousel's name, look and contents. */
     data class Row(val id: String, val fromSettings: Boolean = false) : Overlay
     data class Folder(val id: String) : Overlay
     data class FolderEdit(val id: String) : Overlay
+    /** The buttons on the bottom bar. */
+    data object Dock : Overlay
     data object Sorter : Overlay
     data object LiveTv : Overlay
 }
@@ -147,6 +153,9 @@ sealed interface LiveGroup {
     data object Recent : LiveGroup
     data class Named(val name: String) : LiveGroup
 }
+
+/** What's typed in the search bar and what's been found for it, besides what's already in [HomeState]. */
+data class SearchState(val words: String = "", val found: com.leumas.launcher.data.search.Found = com.leumas.launcher.data.search.Found())
 
 /** Everything the screens can ask for. */
 interface HomeActions {

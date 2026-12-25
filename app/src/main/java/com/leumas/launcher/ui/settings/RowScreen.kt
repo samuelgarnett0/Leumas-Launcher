@@ -191,5 +191,5 @@ private fun ChoiceRow(choice: WidgetChoice, onAdd: () -> Unit) {
 }
 
 @Composable
-private fun Pills(content: @Composable () -> Unit) =
+internal fun Pills(content: @Composable () -> Unit) =
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }

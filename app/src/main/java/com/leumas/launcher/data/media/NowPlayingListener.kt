@@ -82,8 +82,10 @@ class NowPlayingListener : NotificationListenerService() {
         val meta = controller.metadata ?: return
         val title = (meta.getText(MediaMetadata.METADATA_KEY_DISPLAY_TITLE) ?: meta.getText(MediaMetadata.METADATA_KEY_TITLE))
             ?.toString()?.ifBlank { null } ?: return
-        val subtitle = (meta.getText(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE) ?: meta.getText(MediaMetadata.METADATA_KEY_ARTIST))
-            ?.toString()?.ifBlank { null }
+        // MeeTube's artist is the channel; its subtitle adds views and dates.
+        val subtitle = listOf(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE, MediaMetadata.METADATA_KEY_ARTIST)
+            .let { if (MeeTubeConnector.isMeeTube(controller.packageName)) it.reversed() else it }
+            .firstNotNullOfOrNull { meta.getText(it)?.toString()?.ifBlank { null } }
         val link = listOf(MediaMetadata.METADATA_KEY_ART_URI, MediaMetadata.METADATA_KEY_ALBUM_ART_URI, MediaMetadata.METADATA_KEY_DISPLAY_ICON_URI)
             .firstNotNullOfOrNull { meta.getString(it) }?.takeIf { it.startsWith("http") }
         val bitmap = meta.getBitmap(MediaMetadata.METADATA_KEY_ART) ?: meta.getBitmap(MediaMetadata.METADATA_KEY_ALBUM_ART)
