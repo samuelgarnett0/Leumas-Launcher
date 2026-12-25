@@ -28,6 +28,9 @@ import androidx.compose.ui.test.swipeRight
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.runBlocking
+import com.leumas.launcher.data.db.TvSourceEntity
+import com.leumas.launcher.data.db.ChannelEntity
 import com.leumas.launcher.data.db.Category
 import com.leumas.launcher.data.settings.HeroSource
 import com.leumas.launcher.data.settings.HomeRow
@@ -152,6 +155,34 @@ class WholeAppTest {
         compose.onNodeWithText("Sign in to provider").performScrollTo().assertIsDisplayed()
         shoot("app-sign-in")
     }
+
+    private fun groups(tag: String) {
+        val names = listOf("UK Entertainment", "UK Sports", "UK News", "UK Kids", "Movies 24/7", "USA Entertainment", "USA Sports", "Ireland", "Documentaries", "Music")
+        val channels = names.flatMapIndexed { g, group -> (0 until 40).map { ChannelEntity("$g-$it", "p", "$group ${it + 1}", null, group, null, g * 40 + it, if (g == 1 && it < 2) it else -1, -1) } }
+        val dao = ApplicationProvider.getApplicationContext<LauncherApp>().container.database.tv()
+        runBlocking { dao.putSource(TvSourceEntity(id = "p", name = "TV", m3uUrl = "", xtreamServer = "", xtreamUser = "", xtreamPass = "", userAgent = "", epgUrl = "", synced = false, lastUpdated = System.currentTimeMillis())); dao.replaceChannels("p", channels) }
+        until { vm.state.value.tvGroups.map { it.name } == names }
+        vm.show(Overlay.LiveTv); until { vm.liveBrowser.value.groups.size == 10 }
+        compose.onNodeWithText("USA Entertainment").assertIsDisplayed(); shoot("app-groups-$tag")
+        compose.onNodeWithText("UK Sports").performClick()
+        until { vm.liveBrowser.value.channels.size == 40 }
+        compose.waitForIdle(); shoot("app-group-open-$tag")
+        until { compose.onAllNodes(hasText("Add to home")).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("Add to home").performClick()
+        until { !vm.state.value.groupChannels["UK Sports"].isNullOrEmpty() }
+        compose.onNodeWithText("On home").assertIsDisplayed(); shoot("app-group-$tag")
+        vm.back(); assertEquals(Overlay.LiveTv, vm.overlay.value)
+        until { vm.liveBrowser.value.open == null }
+        vm.back(); assertEquals(Overlay.None, vm.overlay.value)
+        val row = vm.state.value.settings.rows.single { it.kind == RowKind.CHANNELS }
+        assertEquals("UK Sports", row.title)
+        vm.show(Overlay.Row(row.id, true)); compose.waitForIdle(); shoot("app-group-row-$tag")
+        vm.back(); vm.back()
+        vm.toggleGroupRow("UK Sports"); until { vm.state.value.settings.rows.none { it.kind == RowKind.CHANNELS } }
+    }
+
+    @Test @Config(qualifiers = "w932dp-h704dp-land-420dpi") fun `TV groups, unfolded`() = groups("unfolded")
+    @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `TV groups, folded`() = groups("folded")
 
     @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `a row of widgets is added, sized and removed`() {
         val app = ApplicationProvider.getApplicationContext<LauncherApp>()

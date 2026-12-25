@@ -90,6 +90,9 @@ data class HomeState(
     val recents: List<HomeItem.App> = emptyList(),
     val watching: List<HomeItem.Watching> = emptyList(),
     val channels: List<HomeItem.Channel> = emptyList(),
+    /** The channels of each group that has a row. */
+    val groupChannels: Map<String, List<HomeItem.Channel>> = emptyMap(),
+    val tvGroups: List<com.leumas.launcher.data.db.TvGroup> = emptyList(),
     val games: List<HomeItem.Game> = emptyList(),
     val videos: List<HomeItem.Video> = emptyList(),
     val music: List<HomeItem.Video> = emptyList(),
@@ -123,11 +126,21 @@ data class PickerState(
 
 data class LiveBrowserState(
     val query: String = "",
+    val groups: List<com.leumas.launcher.data.db.TvGroup> = emptyList(),
+    /** The group that's open; null for the list of groups. */
+    val open: LiveGroup? = null,
     val channels: List<ChannelEntity> = emptyList(),
     val sources: List<TvSourceEntity> = emptyList(),
     val total: Int = 0,
     val loading: Boolean = false,
 )
+
+/** What the Live TV page can show. */
+sealed interface LiveGroup {
+    data object All : LiveGroup
+    data object Starred : LiveGroup
+    data class Named(val name: String) : LiveGroup
+}
 
 /** Everything the screens can ask for. */
 interface HomeActions {

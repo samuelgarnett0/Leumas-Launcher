@@ -80,7 +80,7 @@ class NuvioLinks(private val context: Context, private val settings: SettingsSto
         return chosen.takeIf(::has) ?: KNOWN.firstOrNull(::has) ?: handlers().firstOrNull()
     }
 
-    /** Any app that opens nuvio:// links, so a renamed fork is found too. */
+    /** Any app that opens nuvio:// links, so a renamed version is found too. */
     fun handlers(): List<String> = context.packageManager
         .queryIntentActivities(Intent(Intent.ACTION_VIEW, Uri.parse("nuvio://livetv/sports")), 0)
         .map { it.activityInfo.packageName }.distinct()
@@ -137,7 +137,7 @@ class NuvioLinks(private val context: Context, private val settings: SettingsSto
     }
 
     companion object {
-        /** Forks with live TV first; plain Nuvio last. */
+        /** Versions with live TV first; plain Nuvio last. */
         val KNOWN = listOf(
             "com.nuvio.livetv.mobile", "com.nuvio.livetv.mobile.debug", "com.nuvio.livetv.mobile.test",
             "app.onetube.mobile", "com.nuvio.media", "com.nuvio.iptv", "com.nuvio.iptv.debug", "com.nuvio.livetv", "com.nuvio.livetv.test", "com.nuvio.appdebug",

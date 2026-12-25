@@ -98,29 +98,37 @@ class XtreamClient(private val tv: TvHttp) {
     private fun fromApi(server: String, source: TvSourceEntity): List<M3uEntry> {
         checkAccount(server, source)
         val groups = HashMap<String, String>()
-        try {
+        // Busy servers refuse now and then, so a second try is worth it. Channels are still worth having without groups.
+        for (attempt in 1..2) if (groups.isEmpty()) optional {
             tv.open(link(server, source, "player_api.php", "action" to "get_live_categories"), source.userAgent) { input ->
                 objects(input) { o -> o["category_id"]?.let { groups[it] = o["category_name"].orEmpty() } }
             }
-        } catch (_: IOException) {
-        } catch (_: IllegalStateException) {
-        } // Channels are still worth having without their groups.
+        }
         val out = ArrayList<M3uEntry>()
+        val ids = ArrayList<String>()
         tv.open(link(server, source, "player_api.php", "action" to "get_live_streams"), source.userAgent) { input ->
             objects(input) { o ->
                 val id = o["stream_id"].orEmpty()
                 val name = (o["name"] ?: "Channel $id").replace("\n", " ").trim()
-                if (id.isNotBlank() && name.isNotEmpty()) out += M3uEntry(
+                if (id.isBlank() || name.isEmpty()) return@objects
+                ids += id
+                out += M3uEntry(
                     name = name,
                     tvgId = o["epg_channel_id"]?.replace("\"", "'")?.trim()?.ifEmpty { null },
                     logo = o["stream_icon"]?.trim()?.ifEmpty { null },
-                    group = groups[o["category_id"]].orEmpty().split(';').first().trim().ifEmpty { "Uncategorized" },
+                    group = (groups[o["category_id"]] ?: groups[o["category_ids"]]).orEmpty().split(';').first().trim().ifEmpty { "Uncategorized" },
                     url = "",
                 )
             }
         }
-        return out
+        if (groups.isNotEmpty() || out.isEmpty()) return out
+        // The plain playlist names the groups as well; its links end in the same channel numbers.
+        val named = HashMap<String, String>()
+        optional { fromPlaylist(server, source).forEach { named[it.url.substringBefore('?').substringAfterLast('/').substringBefore('.')] = it.group } }
+        return out.mapIndexed { i, e -> named[ids[i]]?.let { e.copy(group = it) } ?: e }
     }
+
+    private inline fun optional(ask: () -> Unit) = try { ask() } catch (_: IOException) { } catch (_: IllegalStateException) { }
 
     private fun fromPlaylist(server: String, source: TvSourceEntity): List<M3uEntry> =
         tv.open(link(server, source, "get.php", "type" to "m3u_plus", "output" to "ts"), source.userAgent) { M3uParser.parse(it.bufferedReader()) }.entries
@@ -167,6 +175,12 @@ class XtreamClient(private val tv: TvHttp) {
             val key = json.nextName()
             when (json.peek()) {
                 JsonToken.STRING, JsonToken.NUMBER -> row[key] = json.nextString()
+                JsonToken.BEGIN_ARRAY -> { // only the first of a list of numbers, such as category_ids
+                    json.beginArray()
+                    if (json.peek() == JsonToken.NUMBER || json.peek() == JsonToken.STRING) row[key] = json.nextString()
+                    while (json.hasNext()) json.skipValue()
+                    json.endArray()
+                }
                 else -> json.skipValue()
             }
         }

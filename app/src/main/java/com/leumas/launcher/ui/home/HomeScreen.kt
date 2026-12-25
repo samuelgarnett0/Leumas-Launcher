@@ -149,6 +149,8 @@ private fun rowsFor(state: HomeState, actions: HomeActions): List<Shelf> = state
         RowKind.MUSIC -> Shelf(row, state.music, tiles = shortcuts(MeeTubeConnector.Shortcut.MEETUNE))
         RowKind.APPS -> row.apps.mapNotNull { pkg -> state.apps.firstOrNull { it.packageName == pkg } }
             .let { Shelf(row, folders + it, tiles = if (it.isEmpty() && folders.isEmpty()) listOf("Add apps" to edit) else emptyList(), more = edit) }
+        RowKind.CHANNELS -> row.groups.flatMap { state.groupChannels[it].orEmpty() }
+            .let { Shelf(row, it, tiles = if (it.isEmpty()) listOf("Choose groups" to edit) else emptyList(), more = edit) }
         RowKind.WIDGETS -> Shelf(row, row.widgets.map(HomeItem::Widget), tiles = if (row.widgets.isEmpty()) listOf("Add a widget" to edit) else emptyList(), more = edit)
     }
 }.filter { it.items.isNotEmpty() || it.tiles.isNotEmpty() }

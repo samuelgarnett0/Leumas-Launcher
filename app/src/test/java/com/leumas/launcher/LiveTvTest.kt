@@ -41,7 +41,7 @@ class LiveTvTest {
         assertEquals(2, list.guideUrls.size)
     }
 
-    @Test fun `channel keys and links match the fork's`() {
+    @Test fun `channel keys and links match Nuvio's`() {
         val keys = ChannelKeys()
         assertEquals("p1|a.uk|One", keys.next("p1", "a.uk", "One"))
         assertEquals("p1|a.uk|One#2", keys.next("p1", "a.uk", "One"))
@@ -62,7 +62,8 @@ class LiveTvTest {
         assertEquals("http://h/guide.xml", backup.sources[0].epgUrl)
         assertEquals(1, backup.skipped)
         assertEquals(listOf("p1|a|One", "p1|b|Two"), backup.favourites)
-        assertEquals(setOf("Kids", "Locked"), backup.privateGroups)
+        assertEquals(setOf("Kids"), backup.hiddenGroups)
+        assertEquals(setOf("Locked"), backup.lockedGroups)
         assertNull(NuvioBackup.parse("not json"))
         assertNull(NuvioBackup.parse("""{"data":{"other":{"t":"b","v":true}}}"""))
     }
@@ -82,7 +83,7 @@ class LiveTvTest {
         assertEquals("http://i/1.jpg", found[0].icon)
     }
 
-    @Test fun `scoreboard becomes fixtures with the fork's ids`() {
+    @Test fun `scoreboard becomes fixtures with Nuvio's ids`() {
         val json = Json { ignoreUnknownKeys = true; coerceInputValues = true; explicitNulls = false }
         val event: EspnEvent = json.decodeFromString<Scoreboard>(
             """{"events":[{"id":"77","date":"2026-12-26T15:00Z","name":"Spurs at Arsenal","status":{"type":{"state":"in","shortDetail":"63'"}},

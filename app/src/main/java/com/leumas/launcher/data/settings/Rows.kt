@@ -11,7 +11,7 @@ enum class CardShape(val label: String, val width: Int, val height: Int) {
 /** Medium is the size of Nuvio's own cards: about two and a half rows of posters on the cover screen. */
 enum class RowSize(val label: String, val scale: Float) { SMALL("Small", 0.82f), MEDIUM("Medium", 1f), LARGE("Large", 1.25f) }
 
-/** What a carousel holds. All but the last two are on the home screen from the start, in this order. */
+/** What a carousel holds. All but the last three are on the home screen from the start, in this order. */
 enum class RowKind(val label: String, val shape: CardShape, val category: Category? = null) {
     FAVOURITES("Favourites", CardShape.POSTER),
     CONTINUE("Continue", CardShape.WIDE),
@@ -28,10 +28,12 @@ enum class RowKind(val label: String, val shape: CardShape, val category: Catego
     TOP_FILMS("Top Movies", CardShape.POSTER),
     /** Apps picked by hand. */
     APPS("My apps", CardShape.POSTER),
-    WIDGETS("Widgets", CardShape.WIDE);
+    WIDGETS("Widgets", CardShape.WIDE),
+    /** Channels of chosen groups. */
+    CHANNELS("Channels", CardShape.WIDE);
 
     /** Can be added as often as you like, and deleted. */
-    val custom get() = this == APPS || this == WIDGETS
+    val custom get() = this == APPS || this == WIDGETS || this == CHANNELS
     /** Holds apps, and so can hold folders. */
     val isApps get() = category != null || this == FAVOURITES || this == APPS
 }
@@ -45,8 +47,9 @@ data class HomeRow(
     val kind: RowKind, val id: String = kind.name, val name: String = "", val hidden: Boolean = false,
     val shape: CardShape = kind.shape, val size: RowSize = RowSize.MEDIUM,
     val apps: List<String> = emptyList(), val widgets: List<WidgetSpot> = emptyList(),
+    val groups: List<String> = emptyList(),
 ) {
-    val title get() = name.ifBlank { kind.label }
+    val title get() = name.ifBlank { groups.singleOrNull() ?: kind.label }
 
     companion object {
         val START = RowKind.entries.filterNot { it.custom }.map { HomeRow(it) }
@@ -56,6 +59,9 @@ data class HomeRow(
             (saved + START.filter { row -> saved.none { it.kind == row.kind } }).distinctBy { it.id }
     }
 }
+
+/** Every TV group with a place on the home screen. */
+val List<HomeRow>.tvGroups: List<String> get() = filterNot { it.hidden }.flatMap { it.groups }.distinct()
 
 fun List<HomeRow>.edit(id: String, change: (HomeRow) -> HomeRow) = map { if (it.id == id) change(it) else it }
 

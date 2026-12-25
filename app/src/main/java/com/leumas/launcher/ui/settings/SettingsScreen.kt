@@ -124,6 +124,7 @@ private fun RowsSection(state: HomeState, vm: LauncherViewModel) = Section(
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Pill("Add widgets", icon = Icons.Rounded.Add) { vm.addRow(RowKind.WIDGETS) }
         Pill("Add a row of apps", icon = Icons.Rounded.Add) { vm.addRow(RowKind.APPS) }
+        Pill("Add TV channels", icon = Icons.Rounded.Add) { vm.addRow(RowKind.CHANNELS) }
     }
     Column {
         state.settings.rows.forEach { row ->
@@ -244,6 +245,19 @@ private fun LiveSection(state: HomeState, live: LiveBrowserState, vm: LauncherVi
             GlassField(guide, { guide = it }, "XMLTV guide link (optional)", link = true)
             Pill(if (busy) "Adding…" else "Add", selected = true, enabled = !busy && link.trim().startsWith("http")) { busy = true; vm.addPlaylist(link, guide, finish) }
         }
+        if (live.total > 0) Note("${live.total} channels in ${live.groups.size} groups.")
+        if (state.settings.nuvioProfiles.size > 1) {
+            Text("Nuvio profile", style = MaterialTheme.typography.titleSmall)
+            Note("Its favourites are used, and the groups it hides stay hidden.")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
+                state.settings.nuvioProfiles.forEach { n -> Pill("Profile $n", selected = n == state.settings.nuvioProfile, enabled = !live.loading) { vm.changeTv { it.copy(nuvioProfile = n) } } }
+            }
+        }
+        val hidden = state.settings.hiddenTvGroups
+        if (state.settings.nuvioBackupUri.isNotBlank() && (hidden > 0 || state.settings.showHiddenTv)) Toggle(
+            "Show what's hidden in Nuvio", if (hidden > 0) "$hidden groups are left out now. Groups with a PIN stay hidden either way." else "Groups with a PIN stay hidden either way.",
+            state.settings.showHiddenTv,
+        ) { on -> vm.changeTv { it.copy(showHiddenTv = on) } }
         live.sources.forEach { source ->
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {

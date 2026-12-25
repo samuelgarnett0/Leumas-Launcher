@@ -80,23 +80,37 @@ interface TvDao {
     @Query("SELECT `key` FROM tv_channels WHERE favourite >= 0 ORDER BY favourite") suspend fun favouriteKeys(): List<String>
     @Query("SELECT `key` FROM tv_channels WHERE recent >= 0 ORDER BY recent") suspend fun recentKeys(): List<String>
 
-    /** Favourites first, then recently watched, then the start of the list. */
+    /** Favourites first, then recently watched, then one from every group in turn, so no group crowds out the rest. */
     @Query(
-        """SELECT * FROM tv_channels ORDER BY
+        """SELECT `key`, sourceId, name, logo, groupName, tvgId, position, favourite, recent FROM
+           (SELECT *, ROW_NUMBER() OVER (PARTITION BY groupName ORDER BY sourceId, position) AS place FROM tv_channels) ORDER BY
            CASE WHEN favourite >= 0 THEN 0 WHEN recent >= 0 THEN 1 ELSE 2 END,
-           CASE WHEN favourite >= 0 THEN favourite WHEN recent >= 0 THEN recent ELSE position END
+           CASE WHEN favourite >= 0 THEN favourite WHEN recent >= 0 THEN recent ELSE place END, sourceId, position
            LIMIT :limit""",
     )
     fun observeHome(limit: Int): Flow<List<ChannelEntity>>
 
-    @Query("SELECT * FROM tv_channels WHERE name LIKE '%' || :query || '%' OR groupName LIKE '%' || :query || '%' ORDER BY position LIMIT 300")
-    suspend fun search(query: String): List<ChannelEntity>
+    /** The first [each] channels of every one of these groups. */
+    @Query(
+        """SELECT `key`, sourceId, name, logo, groupName, tvgId, position, favourite, recent FROM
+           (SELECT *, ROW_NUMBER() OVER (PARTITION BY groupName ORDER BY sourceId, position) AS place FROM tv_channels WHERE groupName IN (:groups))
+           WHERE place <= :each ORDER BY sourceId, position""",
+    )
+    fun observeGroups(groups: List<String>, each: Int): Flow<List<ChannelEntity>>
+
+    /** Every group in the provider's order. */
+    @Query("SELECT groupName AS name, COUNT(*) AS count FROM tv_channels GROUP BY groupName ORDER BY MIN(sourceId), MIN(position)")
+    fun observeGroupList(): Flow<List<TvGroup>>
+
+    @Query(
+        """SELECT * FROM tv_channels WHERE (:group IS NULL OR groupName = :group) AND (:starred = 0 OR favourite >= 0)
+           AND (name LIKE '%' || :query || '%' OR groupName LIKE '%' || :query || '%')
+           ORDER BY CASE WHEN :starred = 1 THEN favourite ELSE 0 END, sourceId, position""",
+    )
+    suspend fun search(query: String, group: String? = null, starred: Boolean = false): List<ChannelEntity>
 
     @Query("SELECT DISTINCT tvgId FROM tv_channels WHERE tvgId IS NOT NULL AND (favourite >= 0 OR recent >= 0)")
     suspend fun savedGuideIds(): List<String>
-
-    @Query("SELECT tvgId FROM tv_channels WHERE tvgId IS NOT NULL ORDER BY position LIMIT :limit")
-    suspend fun firstGuideIds(limit: Int): List<String>
 
     @Query("UPDATE tv_channels SET favourite = :order WHERE `key` = :key") suspend fun setFavourite(key: String, order: Int)
     @Query("SELECT COALESCE(MAX(favourite), -1) + 1 FROM tv_channels") suspend fun nextFavourite(): Int

@@ -8,6 +8,7 @@ import com.leumas.launcher.data.db.LauncherDatabase
 import com.leumas.launcher.data.live.LiveTvRepository
 import com.leumas.launcher.data.live.XtreamClient
 import com.leumas.launcher.data.settings.SettingsStore
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import okhttp3.HttpUrl
 import okhttp3.OkHttpClient
@@ -43,7 +44,7 @@ class SignInTest {
     private val settings = SettingsStore(context)
     private val tv = LiveTvRepository(context, http, db.tv(), settings)
 
-    @Before fun fresh() = runBlocking { settings.update { it.copy(nuvioBackupUri = "", nuvioBackupStamp = 0) } }
+    @Before fun fresh() = runBlocking { settings.update { it.copy(nuvioBackupUri = "", nuvioBackupStamp = 0, nuvioProfile = 1, showHiddenTv = false, hiddenTvGroups = 0) } }
     @After fun close() = db.close()
 
     private fun good(url: HttpUrl): Pair<Int, String> = when (url.queryParameter("action")) {
@@ -52,14 +53,14 @@ class SignInTest {
         else -> if (url.encodedPath.endsWith("player_api.php")) 200 to """{"user_info":{"auth":1,"status":"Active","exp_date":null},"server_info":{}}""" else 404 to ""
     }
 
-    private fun backup(server: String, more: String = "") = File(context.cacheDir, "backup.json").run {
+    private fun backup(server: String, more: String = "", choices: String = "") = File(context.cacheDir, "backup.json").run {
         val playlists = """[{"id":"p1","name":"My TV","url":"","enabled":true,"xtreamServer":"$server","xtreamUsername":"me","xtreamPassword":"a&b c"$more}]"""
-        writeText("""{"format":1,"data":{"playlists":{"t":"str","v":${org.json.JSONObject.quote(playlists)}}}}""")
+        writeText("""{"format":1,"data":{"playlists":{"t":"str","v":${org.json.JSONObject.quote(playlists)}}$choices}}""")
         Uri.fromFile(this)
     }
 
     @Test fun `an account in the backup loads, with the login intact`() = runBlocking {
-        assertEquals("Synced 1 playlist", tv.importBackup(backup("http://tv.example:8080")))
+        assertEquals("Synced 2 channels in 2 groups", tv.importBackup(backup("http://tv.example:8080")))
         assertEquals(listOf("Sport One", "News"), db.tv().search("").map { it.name }.sortedDescending())
         assertTrue(asked.all { it.queryParameter("username") == "me" && it.queryParameter("password") == "a&b c" && it.port == 8080 })
         assertFalse("Named as an app providers don't know", agents.any { it!!.contains("Leumas") })
@@ -74,7 +75,7 @@ class SignInTest {
                 else -> good(url)
             }
         }
-        assertEquals("Synced 1 playlist", tv.importBackup(backup("down.example:80/get.php?username=me&type=m3u", ""","xtreamBackupHosts":["http://up.example/tv/"]""")))
+        assertEquals("Synced 2 channels in 1 group", tv.importBackup(backup("down.example:80/get.php?username=me&type=m3u", ""","xtreamBackupHosts":["http://up.example/tv/"]""")))
         assertEquals(setOf("Sport One", "Channel 10"), db.tv().search("").map { it.name }.toSet())
         assertTrue(asked.any { it.toString().startsWith("http://up.example/tv/player_api.php?") })
     }
@@ -119,5 +120,46 @@ class SignInTest {
             "http://my\u2013tv.example/c/" to "http://my-tv.example",
         ).forEach { (typed, server) -> assertEquals(server, XtreamClient.server(typed)) }
         assertNull(XtreamClient.server("  "))
+    }
+
+    /** Ten groups of 400 channels, as big providers have. */
+    private fun big(url: HttpUrl): Pair<Int, String> = when (url.queryParameter("action")) {
+        "get_live_categories" -> 200 to (0..9).joinToString(",", "[", "]") { """{"category_id":"$it","category_name":"Group $it"}""" }
+        "get_live_streams" -> 200 to (0 until 4000).joinToString(",", "[", "]") { """{"stream_id":$it,"name":"Channel $it","category_id":"${it / 400}"}""" }
+        else -> good(url)
+    }
+
+    @Test fun `every group comes across, in full, and none crowds out the others`() = runBlocking {
+        provider = ::big
+        assertEquals("Synced 4000 channels in 10 groups", tv.importBackup(backup("http://tv.example")))
+        assertEquals((0..9).map { "Group $it" to 400 }, tv.groups.first().map { it.name to it.count })
+        assertEquals(4000, tv.search("", null, false).size)
+        assertEquals(400, tv.search("", "Group 7", false).size)
+        assertEquals(10, tv.homeChannels().first().take(10).map { it.groupName }.distinct().size)
+        assertEquals(setOf("Group 3", "Group 8"), tv.channelsIn(listOf("Group 3", "Group 8")).first().map { it.groupName }.toSet())
+    }
+
+    @Test fun `only the chosen profile's hidden groups are left out`() = runBlocking {
+        provider = ::big
+        fun hide(vararg n: Int) = n.joinToString(",", "[", "]") { "\"Group $it\"" }
+        val file = backup("http://tv.example", choices = ""","hidden_groups":{"t":"s","v":${hide(1, 2)}},"hidden_groups_p2":{"t":"s","v":${hide(1, 2, 3, 4, 5, 6, 7, 8, 9)}},"locked_groups":{"t":"s","v":${hide(5)}}""")
+        assertEquals("Synced 2800 channels in 7 groups. Left out 2 hidden in Nuvio", tv.importBackup(file))
+        assertEquals(listOf(1, 2), settings.current().nuvioProfiles)
+        settings.update { it.copy(nuvioProfile = 2) }; tv.refresh(force = true)
+        assertEquals(listOf("Group 0"), tv.groups.first().map { it.name })
+        settings.update { it.copy(showHiddenTv = true) }; tv.refresh(force = true)
+        assertEquals((0..9).filter { it != 5 }.map { "Group $it" }, tv.groups.first().map { it.name })
+    }
+
+    @Test fun `groups come from the plain playlist when the group list is refused`() = runBlocking {
+        provider = { url ->
+            when {
+                url.queryParameter("action") == "get_live_categories" -> 500 to ""
+                url.encodedPath == "/get.php" -> 200 to "#EXTM3U\n#EXTINF:-1 group-title=\"Sport\",Sport One\nhttp://x/me/p/9\n#EXTINF:-1 group-title=\"News\",News\nhttp://x/live/me/p/10.ts\n"
+                else -> good(url)
+            }
+        }
+        assertEquals("Synced 2 channels in 2 groups", tv.importBackup(backup("http://tv.example")))
+        assertEquals("Sport", tv.search("Sport One", null, false).single().groupName)
     }
 }

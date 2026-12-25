@@ -28,6 +28,13 @@ data class LauncherSettings(
     val nuvioBackupUri: String = "",
     /** Tells a newly exported backup from the one already read. */
     val nuvioBackupStamp: Int = 0,
+    /** Whose favourites and hidden groups to use, and which profiles the backup has. */
+    val nuvioProfile: Int = 1,
+    val nuvioProfiles: List<Int> = listOf(1),
+    /** Bring in the groups and channels hidden in Nuvio as well. */
+    val showHiddenTv: Boolean = false,
+    /** How many groups are being left out. */
+    val hiddenTvGroups: Int = 0,
     val leagues: Set<String> = setOf("soccer/eng.1", "soccer/uefa.champions", "racing/f1", "mma/ufc"),
     val hideScores: Boolean = false,
     /** Open an app on the first tap on the big screen too, instead of showing it in the hero first. */
@@ -62,6 +69,10 @@ class SettingsStore(private val context: Context) {
         val meetube = stringPreferencesKey("meetube_package")
         val backup = stringPreferencesKey("nuvio_backup_uri")
         val stamp = intPreferencesKey("nuvio_backup_stamp")
+        val profile = intPreferencesKey("nuvio_profile")
+        val profiles = stringPreferencesKey("nuvio_profiles")
+        val showHidden = booleanPreferencesKey("show_hidden_tv")
+        val hiddenGroups = intPreferencesKey("hidden_tv_groups")
         val leagues = stringSetPreferencesKey("leagues")
         val hideScores = booleanPreferencesKey("hide_scores")
         val welcomed = booleanPreferencesKey("welcomed")
@@ -92,6 +103,10 @@ class SettingsStore(private val context: Context) {
             meeTubePackage = p[K.meetube] ?: d.meeTubePackage,
             nuvioBackupUri = p[K.backup] ?: d.nuvioBackupUri,
             nuvioBackupStamp = p[K.stamp] ?: d.nuvioBackupStamp,
+            nuvioProfile = p[K.profile] ?: d.nuvioProfile,
+            nuvioProfiles = list<Int>(p[K.profiles]).ifEmpty { d.nuvioProfiles },
+            showHiddenTv = p[K.showHidden] ?: d.showHiddenTv,
+            hiddenTvGroups = p[K.hiddenGroups] ?: d.hiddenTvGroups,
             leagues = p[K.leagues] ?: d.leagues,
             hideScores = p[K.hideScores] ?: d.hideScores,
             welcomed = p[K.welcomed] ?: d.welcomed,
@@ -115,6 +130,10 @@ class SettingsStore(private val context: Context) {
             p[K.meetube] = s.meeTubePackage
             p[K.backup] = s.nuvioBackupUri
             p[K.stamp] = s.nuvioBackupStamp
+            p[K.profile] = s.nuvioProfile
+            p[K.profiles] = json.encodeToString(s.nuvioProfiles)
+            p[K.showHidden] = s.showHiddenTv
+            p[K.hiddenGroups] = s.hiddenTvGroups
             p[K.leagues] = s.leagues
             p[K.hideScores] = s.hideScores
             p[K.welcomed] = s.welcomed

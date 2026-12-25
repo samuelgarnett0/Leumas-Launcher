@@ -14,19 +14,25 @@ data class NuvioBackup(
     val favourites: List<String>,
     val recents: List<String>,
     val hiddenChannels: Set<String>,
-    /** Hidden and PIN-locked groups: neither may show on a home screen anyone can see. */
-    val privateGroups: Set<String>,
+    val hiddenGroups: Set<String>,
+    /** Behind a PIN in Nuvio, so never on a home screen anyone can see. */
+    val lockedGroups: Set<String>,
     /** Sources of a kind the launcher can't read (Stalker portals, add-on lists). */
     val skipped: Int,
     /** Teams and competitions followed in its Sports hub. */
     val teams: List<Team> = emptyList(),
     val leagues: Set<String> = emptySet(),
+    /** The numbers of the profiles that keep choices of their own. */
+    val profiles: List<Int> = listOf(1),
 ) {
     companion object {
         private val json = Json { isLenient = true; ignoreUnknownKeys = true }
 
-        /** Null when [text] isn't such a backup. */
-        fun parse(text: String): NuvioBackup? {
+        /**
+         * Null when [text] isn't such a backup. Favourites and hidden groups are those of one [profile]: what a
+         * child's profile hides says nothing about anyone else's. Groups behind a PIN stay out for everybody.
+         */
+        fun parse(text: String, profile: Int = 1): NuvioBackup? {
             val root = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
             val data = root["data"] as? JsonObject ?: root
             fun value(key: String): JsonElement? = (data[key] as? JsonObject)?.get("v")
@@ -35,9 +41,9 @@ data class NuvioBackup(
             fun nested(key: String): JsonArray? = (value(key) as? JsonPrimitive)?.contentOrNull
                 ?.let { runCatching { json.parseToJsonElement(it) as? JsonArray }.getOrNull() }
 
-            /** A list is stored as JSON text or as a set; each profile may have its own copy ("favorites_p2"). */
-            fun strings(name: String): List<String> = data.keys
-                .filter { it == name || it.matches(Regex(Regex.escape(name) + "_p\\d+")) }.sorted()
+            /** A list is stored as JSON text or as a set; every profile but the first has its own copy ("favorites_p2"). */
+            fun copies(name: String) = data.keys.filter { it == name || it.matches(Regex(Regex.escape(name) + "_p\\d+")) }.sorted()
+            fun strings(name: String, from: List<String> = listOf(if (profile > 1) "${name}_p$profile" else name)): List<String> = from
                 .flatMap { key -> (value(key) as? JsonArray ?: nested(key)).orEmpty() }
                 .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                 .distinct()
@@ -89,7 +95,10 @@ data class NuvioBackup(
                 favourites = strings("favorites").map(::baseKey).distinct(),
                 recents = strings("recent").map(::baseKey).distinct(),
                 hiddenChannels = strings("hidden_channels").toSet(),
-                privateGroups = (strings("hidden_groups") + strings("locked_groups")).toSet(),
+                hiddenGroups = strings("hidden_groups").toSet(),
+                lockedGroups = strings("locked_groups", copies("locked_groups")).toSet(),
+                profiles = (listOf("favorites", "hidden_groups", "hidden_channels", "recent").flatMap(::copies)
+                    .mapNotNull { Regex("_p(\\d+)$").find(it)?.groupValues?.get(1)?.toIntOrNull() } + 1).distinct().sorted(),
                 skipped = skipped,
             )
         }

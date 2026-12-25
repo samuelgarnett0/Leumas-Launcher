@@ -6,6 +6,18 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.background
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Check
+import com.leumas.launcher.data.settings.RowKind
+import com.leumas.launcher.ui.LiveGroup
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -68,14 +80,60 @@ fun LiveBrowserScreen(live: LiveBrowserState, state: HomeState, posture: Posture
             return@Column
         }
         GlassField(live.query, vm::liveSearch, if (live.loading) "Loading channels…" else "Search ${live.total} channels", Modifier.padding(horizontal = side), Icons.Rounded.Search)
-        if (live.channels.isEmpty() && !live.loading) CentredNote("No channels found", "Try part of the name, or a group such as Sports.")
-        LazyVerticalGrid(
-            GridCells.Adaptive(if (posture.unfolded) 330.dp else 300.dp), Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(start = side, end = side, bottom = 28.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            items(live.channels, key = { it.key }) { channel -> ChannelRow(channel, { vm.openChannel(channel) }, { vm.toggleFavourite(channel) }) }
+        val listing = live.query.isNotBlank() || live.open != null
+        if (posture.unfolded) Row(Modifier.fillMaxSize().padding(horizontal = side), Arrangement.spacedBy(18.dp)) {
+            GroupList(live, state, vm, 1, PaddingValues(bottom = 28.dp), Modifier.width(280.dp))
+            Column(Modifier.weight(1f), Arrangement.spacedBy(12.dp)) {
+                if (listing) Channels(live, state, vm, PaddingValues(bottom = 28.dp)) else CentredNote("Choose a group", "${live.groups.size} groups, ${live.total} channels.")
+            }
+        } else if (listing) Channels(live, state, vm, PaddingValues(start = side, end = side, bottom = 28.dp))
+        else GroupList(live, state, vm, 2, PaddingValues(start = side, end = side, bottom = 28.dp), Modifier)
+    }
+}
+
+@Composable
+private fun GroupList(live: LiveBrowserState, state: HomeState, vm: LauncherViewModel, columns: Int, padding: PaddingValues, modifier: Modifier) {
+    val starred = state.channels.count { it.channel.favourite >= 0 }
+    LazyVerticalGrid(
+        GridCells.Fixed(columns), modifier.fillMaxHeight(), contentPadding = padding,
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        if (starred > 0) item(key = "starred") { GroupCard("Favourites", null, live.open == LiveGroup.Starred) { vm.openGroup(LiveGroup.Starred) } }
+        item(key = "all") { GroupCard("All channels", live.total, live.open == LiveGroup.All) { vm.openGroup(LiveGroup.All) } }
+        items(live.groups, key = { "group:" + it.name }) { group ->
+            val it = LiveGroup.Named(group.name)
+            GroupCard(group.name, group.count, live.open == it) { vm.openGroup(it) }
         }
+    }
+}
+
+@Composable
+private fun GroupCard(name: String, count: Int?, open: Boolean, onOpen: () -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        Modifier.glass(shape, 0.8f).then(if (open) Modifier.background(Color.White.copy(alpha = 0.18f), shape) else Modifier)
+            .clickable(role = Role.Button, onClick = onOpen).heightIn(min = 64.dp).fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
+        Arrangement.Center,
+    ) {
+        Text(name, style = MaterialTheme.typography.titleSmall, maxLines = 2, overflow = TextOverflow.Ellipsis)
+        if (count != null) Text(if (count == 1) "1 channel" else "$count channels", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+@Composable
+private fun ColumnScope.Channels(live: LiveBrowserState, state: HomeState, vm: LauncherViewModel, padding: PaddingValues) {
+    val group = (live.open as? LiveGroup.Named)?.name?.takeIf { live.query.isBlank() }
+    if (group != null) Row(Modifier.padding(horizontal = 20.dp).fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+        Text(group, Modifier.weight(1f), style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        val on = state.settings.rows.any { it.kind == RowKind.CHANNELS && it.groups == listOf(group) }
+        Pill(if (on) "On home" else "Add to home", icon = if (on) Icons.Rounded.Check else Icons.Rounded.Add, selected = on) { vm.toggleGroupRow(group) }
+    }
+    if (live.channels.isEmpty() && !live.loading) CentredNote("No channels found", "Try part of the name, or a group such as Sports.")
+    LazyVerticalGrid(
+        GridCells.Adaptive(300.dp), Modifier.fillMaxWidth().weight(1f), contentPadding = padding,
+        horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        items(live.channels, key = { it.key }) { channel -> ChannelRow(channel, { vm.openChannel(channel) }, { vm.toggleFavourite(channel) }) }
     }
 }
 

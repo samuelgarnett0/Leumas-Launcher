@@ -25,6 +25,8 @@ import com.leumas.launcher.data.settings.LauncherSettings
 import com.leumas.launcher.data.settings.RowKind
 import com.leumas.launcher.data.settings.WidgetSpot
 import com.leumas.launcher.data.settings.edit
+import com.leumas.launcher.data.settings.tvGroups
+import com.leumas.launcher.data.db.TvGroup
 import com.leumas.launcher.data.settings.move
 import com.leumas.launcher.ui.home.heroMix
 import kotlinx.coroutines.Job
@@ -38,6 +40,8 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
@@ -74,20 +78,27 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     val goHome = homePresses.receiveAsFlow()
 
     private data class Media(
-        val watching: List<com.leumas.launcher.data.db.WatchingEntity>, val channels: List<HomeItem.Channel>,
+        val watching: List<com.leumas.launcher.data.db.WatchingEntity>, val tv: Tv,
         val games: List<HomeItem.Game>, val videos: List<HomeItem.Video>, val music: List<HomeItem.Video>, val releases: com.leumas.launcher.data.media.ReleasesRepository.Shelves,
     )
 
+    private class Tv(val home: List<HomeItem.Channel>, val byGroup: Map<String, List<HomeItem.Channel>>, val groups: List<TvGroup>)
+
+    private val tvGroupsShown = c.settings.settings.map { it.rows.tvGroups }.distinctUntilChanged()
+
     private val channels = combine(
         c.liveTv.homeChannels(),
+        tvGroupsShown.flatMapLatest { c.liveTv.channelsIn(it) },
+        c.liveTv.groups,
         clock.flatMapLatest { now -> c.liveTv.programmes(now) },
         clock,
-    ) { channels, programmes, now ->
+    ) { home, inGroups, groups, programmes, now ->
         val byChannel = programmes.groupBy { it.channelId }
-        channels.map { ch ->
+        fun card(ch: ChannelEntity): HomeItem.Channel {
             val listing = ch.tvgId?.trim()?.lowercase()?.let(byChannel::get).orEmpty()
-            HomeItem.Channel(ch, listing.firstOrNull { now in it.start until it.stop }, listing.firstOrNull { it.start > now })
+            return HomeItem.Channel(ch, listing.firstOrNull { now in it.start until it.stop }, listing.firstOrNull { it.start > now })
         }
+        Tv(home.map(::card), inGroups.map(::card).groupBy { it.channel.groupName }, groups)
     }
 
     private val media = combine(
@@ -128,14 +139,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val games = if (nuvio != null || settings.leagues.isNotEmpty() || settings.teams.isNotEmpty()) media.games else emptyList()
         val base = HomeState(
             ready = true, apps = apps.visible, binned = apps.binned, recents = recents, watching = watching,
-            channels = media.channels, games = games,
+            channels = media.tv.home, groupChannels = media.tv.byGroup, tvGroups = media.tv.groups, games = games,
             videos = if (meetube != null) media.videos else emptyList(), music = if (meetube != null) media.music else emptyList(), releases = media.releases.fresh.map(HomeItem::Release),
             topShows = media.releases.shows.map(HomeItem::Release), topFilms = media.releases.films.map(HomeItem::Release),
             now = now, settings = settings, nuvioPackage = nuvio, meeTubePackage = meetube,
         )
         val hero = heroMix(base)
         val all = sequence {
-            yieldAll(hero); yieldAll(base.apps); yieldAll(watching); yieldAll(base.channels); yieldAll(games); yieldAll(base.videos); yieldAll(base.music); yieldAll(base.releases); yieldAll(base.topShows); yieldAll(base.topFilms)
+            yieldAll(hero); yieldAll(base.apps); yieldAll(watching); yieldAll(base.channels); base.groupChannels.values.forEach { yieldAll(it) }; yieldAll(games); yieldAll(base.videos); yieldAll(base.music); yieldAll(base.releases); yieldAll(base.topShows); yieldAll(base.topFilms)
         }
         val current = all.firstOrNull { it.key == stage.key }
         base.copy(hero = hero, selected = current ?: hero.firstOrNull() ?: base.apps.firstOrNull(), picked = stage.byHand && current != null)
@@ -144,16 +155,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     // ---- live TV browser
 
     private val liveQuery = MutableStateFlow("")
+    private val liveGroup = MutableStateFlow<LiveGroup?>(null)
     val liveBrowser: StateFlow<LiveBrowserState> = combine(
         liveQuery,
-        combine(liveQuery.debounce(150), c.liveTv.channelCount, c.liveTv.homeChannels()) { q, _, _ -> q }.mapLatest { c.liveTv.search(it.trim()) },
-        c.liveTv.sources, c.liveTv.channelCount, c.liveTv.loading,
-    ) { query, found, sources, total, loading -> LiveBrowserState(query, found, sources, total, loading) }
+        // A search looks everywhere; otherwise it's the open group.
+        combine(liveQuery.debounce(150), liveGroup, c.liveTv.channelCount, c.liveTv.homeChannels()) { q, g, _, _ -> q.trim() to g }.mapLatest { (q, g) ->
+            g to if (q.isEmpty() && g == null) emptyList()
+            else c.liveTv.search(q, (g as? LiveGroup.Named)?.name.takeIf { q.isEmpty() }, starred = q.isEmpty() && g == LiveGroup.Starred)
+        },
+        c.liveTv.sources, c.liveTv.groups, combine(c.liveTv.channelCount, c.liveTv.loading, ::Pair),
+    ) { query, (group, found), sources, groups, (total, loading) -> LiveBrowserState(query, groups, group, found, sources, total, loading) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LiveBrowserState())
 
     init {
         // New apps, and apps whose artwork was reset, are looked up as soon as they appear.
         partners.map { it.second }.distinctUntilChanged().onEach { c.nuvio.match(it) }.launchIn(viewModelScope)
+        // A group just put on the home screen has no listings yet.
+        tvGroupsShown.drop(1).debounce(2_000).filter { it.isNotEmpty() }.onEach { c.liveTv.refreshGuide() }.launchIn(viewModelScope)
         installed.debounce(400).onEach { c.art.resolveMissing(it) }.launchIn(viewModelScope)
     }
 
@@ -289,6 +307,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             is Overlay.Row -> if (now.fromSettings) Overlay.Settings else Overlay.None
             // Back to the folder, unless it has just been deleted.
             is Overlay.FolderEdit -> if (state.value.settings.folders.any { it.id == now.id }) Overlay.Folder(now.id) else Overlay.None
+            // First out of the search or group, then out of Live TV.
+            Overlay.LiveTv -> if (liveQuery.value.isEmpty() && liveGroup.value == null) Overlay.None else { liveQuery.value = ""; liveGroup.value = null; now }
             else -> Overlay.None
         }
     }
@@ -309,7 +329,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun show(overlay: Overlay) {
-        if (overlay == Overlay.LiveTv) liveQuery.value = ""
+        if (overlay == Overlay.LiveTv) { liveQuery.value = ""; liveGroup.value = null }
         _overlay.value = overlay
     }
 
@@ -342,7 +362,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private fun nuvio(link: String?) {
         val pkg = state.value.nuvioPackage ?: return say("Install Nuvio + IPTV, or choose the app in Settings")
-        // Forks without this link still open, on their own home page.
+        // Versions without this link still open, on their own home page.
         if ((link == null || !c.nuvio.open(pkg, link)) && !c.apps.launch(pkg)) say("Nuvio couldn't be opened")
     }
 
@@ -419,6 +439,19 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     // ---- live TV and settings
 
     fun liveSearch(query: String) { liveQuery.value = query }
+    fun openGroup(group: LiveGroup) { liveQuery.value = ""; liveGroup.value = group }
+
+    /** Gives a group its own row on the home screen, or takes that row away. */
+    fun toggleGroupRow(group: String) = saveSettings { s ->
+        val own = s.rows.firstOrNull { it.kind == RowKind.CHANNELS && it.groups == listOf(group) }
+        if (own != null) return@saveSettings s.copy(rows = s.rows - own)
+        // Next to the other TV row.
+        val at = s.rows.indexOfLast { it.kind == RowKind.TV || it.kind == RowKind.CHANNELS } + 1
+        s.copy(rows = s.rows.toMutableList().apply { add(at, HomeRow(RowKind.CHANNELS, id = java.util.UUID.randomUUID().toString(), groups = listOf(group))) })
+    }
+
+    /** Changes which of Nuvio's channels come across, and loads them again. */
+    fun changeTv(change: (LauncherSettings) -> LauncherSettings) { viewModelScope.launch { c.settings.update(change); c.liveTv.refresh(force = true) } }
     fun openChannel(channel: ChannelEntity) = open(HomeItem.Channel(channel, null, null))
     fun toggleFavourite(channel: ChannelEntity) { viewModelScope.launch { c.liveTv.toggleFavourite(channel) } }
     fun refreshLive() { viewModelScope.launch { c.liveTv.refresh(force = true) } }

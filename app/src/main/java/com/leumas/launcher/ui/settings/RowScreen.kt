@@ -83,6 +83,19 @@ fun RowScreen(id: String, state: HomeState, posture: Posture, system: SystemHook
             }
             when (row.kind) {
                 RowKind.APPS -> item { AppsSection(row, state, vm) }
+                RowKind.CHANNELS -> item {
+                    Section("Channel groups", if (state.tvGroups.isEmpty()) "Add your live TV in Settings first." else "The first channels of each group you choose.") {
+                        GlassField(query, { query = it }, "Search ${state.tvGroups.size} groups")
+                        Pills {
+                            state.tvGroups.filter { it.name.contains(query.trim(), true) }.sortedByDescending { it.name in row.groups }.take(150).forEach { group ->
+                                val on = group.name in row.groups
+                                Pill("${group.name}  ${group.count}", icon = if (on) Icons.Rounded.Close else Icons.Rounded.Add, selected = on) {
+                                    vm.editRow(row.id) { it.copy(groups = if (on) it.groups - group.name else it.groups + group.name) }
+                                }
+                            }
+                        }
+                    }
+                }
                 RowKind.WIDGETS -> {
                     if (row.widgets.isNotEmpty()) item { PlacedSection(row, vm) }
                     item {

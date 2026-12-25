@@ -103,3 +103,6 @@ data class WatchingEntity(
     val durationMs: Long,
     val updatedAt: Long,
 )
+
+/** A group of channels, as the provider names it. */
+data class TvGroup(val name: String, val count: Int)
