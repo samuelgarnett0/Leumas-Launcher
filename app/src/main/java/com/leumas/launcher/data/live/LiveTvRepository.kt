@@ -138,7 +138,10 @@ class LiveTvRepository(
                 dao.putSource(source.copy(error = "Sent something that isn't a channel list"))
             }
         }
-        if (newBackup) settings.update { it.copy(nuvioBackupStamp = stamp) }
+        if (newBackup) settings.update { s ->
+            val leagues = LEAGUES.map { it.id }.filter { it in backup!!.leagues }
+            s.copy(nuvioBackupStamp = stamp, teams = backup!!.teams.ifEmpty { s.teams }, leagues = s.leagues + leagues)
+        }
         if (stale || now - lastGuide > 3 * HOUR) {
             loadGuide(sources, embeddedGuides, now)
             lastGuide = now

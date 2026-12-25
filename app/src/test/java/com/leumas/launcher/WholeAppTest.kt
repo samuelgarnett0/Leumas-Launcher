@@ -1,6 +1,8 @@
 package com.leumas.launcher
 
 import android.content.ComponentName
+import android.appwidget.AppWidgetProviderInfo
+import android.content.pm.ActivityInfo
 import android.content.pm.ApplicationInfo
 import android.content.pm.LauncherActivityInfo
 import android.content.pm.LauncherApps
@@ -13,7 +15,9 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
@@ -21,6 +25,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
 import com.leumas.launcher.data.db.Category
+import com.leumas.launcher.data.settings.HeroSource
+import com.leumas.launcher.data.settings.HomeRow
+import com.leumas.launcher.data.settings.CardShape
+import com.leumas.launcher.data.settings.RowKind
+import com.leumas.launcher.data.settings.RowSize
 import com.leumas.launcher.ui.LauncherViewModel
 import com.leumas.launcher.ui.Overlay
 import org.junit.After
@@ -34,6 +43,7 @@ import org.mockito.Mockito.`when`
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import java.io.File
 
 /** The real activity, view model and database, with a few pretend apps installed. */
@@ -80,7 +90,7 @@ class WholeAppTest {
         compose.onNodeWithText("Settings").assertIsDisplayed(); shoot("app-settings-$tag")
         vm.show(Overlay.LiveTv); compose.waitForIdle()
         compose.onNodeWithText("Live TV").assertIsDisplayed(); shoot("app-live-$tag")
-        vm.show(Overlay.Drawer); compose.waitForIdle()
+        vm.show(Overlay.Drawer(Category.GAMING)); compose.waitForIdle()
         compose.onNodeWithText("All apps").assertIsDisplayed()
         vm.back(); compose.waitForIdle()
         vm.menu(vm.state.value.apps.first()); compose.waitForIdle()
@@ -91,6 +101,72 @@ class WholeAppTest {
 
     @Test @Config(qualifiers = "w932dp-h704dp-land-420dpi") fun `every screen opens, unfolded`() = tour("unfolded")
     @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `every screen opens, folded`() = tour("folded")
+
+    @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `favourites and home choices are kept`() {
+        val bravo = vm.state.value.apps.first { it.title == "Bravo Game" }
+        vm.favourite(bravo, true)
+        until { vm.state.value.favourites.map { it.title } == listOf("Bravo Game") }
+        assertEquals("Bravo Game", vm.state.value.hero.first().title)
+        vm.moveRow("TOOLS", 1 - HomeRow.START.indexOfFirst { it.id == "TOOLS" })
+        vm.editRow("GAMING") { it.copy(hidden = true, name = "Play", shape = CardShape.SQUARE, size = RowSize.SMALL) }
+        vm.saveSettings { it.copy(hero = setOf(HeroSource.TEAMS), heroSeconds = 15) }
+        until { vm.state.value.settings.heroSeconds == 15 }
+        val s = vm.state.value
+        assertEquals(1, s.settings.rows.indexOfFirst { it.id == "TOOLS" })
+        assertEquals(HomeRow.START.size, s.settings.rows.size)
+        assertEquals(HomeRow(RowKind.GAMING, name = "Play", hidden = true, shape = CardShape.SQUARE, size = RowSize.SMALL), s.settings.rows.first { it.id == "GAMING" })
+        assertEquals(emptyList<Any>(), s.hero)
+    }
+
+    @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `apps can be renamed and put in a folder`() {
+        fun app(name: String) = vm.state.value.apps.first { it.app.label == name }
+        vm.rename(app("Alpha Video"), " Telly ")
+        until { app("Alpha Video").title == "Telly" }
+        vm.rename(app("Alpha Video"), "")
+        until { app("Alpha Video").title == "Alpha Video" }
+        vm.addFolder("MEDIA", app("Alpha Video"))
+        until { vm.overlay.value is Overlay.FolderEdit }
+        compose.waitForIdle(); shoot("app-folder-edit")
+        until { vm.state.value.settings.folders.single().apps == listOf("test.alpha") }
+        val id = vm.state.value.settings.folders.single().id
+        vm.editFolder(id) { it.copy(name = "Streaming") }
+        until { vm.state.value.settings.folders.single().name == "Streaming" }
+        vm.back(); compose.waitForIdle()
+        assertEquals(Overlay.Folder(id), vm.overlay.value)
+        compose.onNodeWithText("Streaming").assertIsDisplayed(); shoot("app-folder")
+        vm.back(); compose.waitForIdle()
+        vm.show(Overlay.FolderEdit(id)); vm.deleteFolder(id)
+        until { vm.state.value.settings.folders.isEmpty() }
+        assertEquals(Overlay.None, vm.overlay.value)
+    }
+
+    @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `a row of widgets is added, sized and removed`() {
+        val app = ApplicationProvider.getApplicationContext<LauncherApp>()
+        val provider = ComponentName(app, "Clock")
+        val info = AppWidgetProviderInfo().apply { this.provider = provider; label = "Clock"; minWidth = 500; minHeight = 250; widgetCategory = AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN }
+        ReflectionHelpers.setField(info, "providerInfo", ActivityInfo().apply { applicationInfo = app.applicationInfo; packageName = app.packageName; name = "Clock"; nonLocalizedLabel = "Clock" })
+        val manager = shadowOf(android.appwidget.AppWidgetManager.getInstance(app))
+        manager.addInstalledProvider(info)
+        manager.setAllowedToBindAppWidgets(true)
+
+        vm.addRow(RowKind.WIDGETS)
+        until { vm.overlay.value is Overlay.Row }
+        val row = (vm.overlay.value as Overlay.Row).id
+        until { compose.onAllNodesWithText("Clock").fetchSemanticsNodes().isNotEmpty() }
+        shoot("app-row-widgets")
+        compose.onNodeWithText("Clock").performScrollTo().performClick()
+        fun widgets() = vm.state.value.settings.rows.first { it.id == row }.widgets
+        until { widgets().size == 1 }
+        val density = app.resources.displayMetrics.density
+        assertEquals((500 / density).toInt(), widgets().single().width)
+        vm.back(); vm.back(); compose.waitForIdle()
+        compose.onNodeWithText("Widgets").performScrollTo().assertIsDisplayed()
+        shoot("app-home-widgets")
+        vm.removeWidget(row, widgets().single())
+        until { widgets().isEmpty() }
+        vm.deleteRow(vm.state.value.settings.rows.first { it.id == row })
+        until { vm.state.value.settings.rows.none { it.id == row } }
+    }
 
     @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `sorting by swipe is saved, and can be undone`() {
         vm.show(Overlay.Sorter)

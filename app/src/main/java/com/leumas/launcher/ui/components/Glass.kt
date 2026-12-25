@@ -84,26 +84,6 @@ fun Modifier.frosted(shape: Shape, tint: Color = Ink.copy(alpha = 0.55f)): Modif
         .border(0.8.dp, specular, shape)
 }
 
-/** The room light: glows in the colour of whatever is selected, and eases to the next one. */
-@Composable
-fun AmbientBackground(accent: Color, modifier: Modifier = Modifier) {
-    val main by animateColorAsState(accent.forGlow(), tween(900), label = "ambient")
-    val side by animateColorAsState(accent.shiftHue(42f).forGlow(), tween(1300), label = "ambientSide")
-    Box(
-        modifier.fillMaxSize().background(Ink).drawBehind {
-            val r = size.maxDimension
-            fun glow(color: Color, alpha: Float, x: Float, y: Float, radius: Float) {
-                val at = Offset(size.width * x, size.height * y)
-                drawRect(Brush.radialGradient(listOf(color.copy(alpha = alpha), Color.Transparent), at, r * radius))
-            }
-            glow(main, 0.55f, 0.12f, 0f, 0.75f)
-            glow(side, 0.34f, 1f, 0.35f, 0.65f)
-            glow(main, 0.26f, 0.35f, 1.05f, 0.6f)
-            drawRect(Brush.verticalGradient(listOf(Color.Transparent, Ink.copy(alpha = 0.35f))), size = Size(size.width, size.height))
-        },
-    )
-}
-
 fun Color.shiftHue(degrees: Float): Color {
     val hsv = FloatArray(3)
     android.graphics.Color.colorToHSV(toArgb(), hsv)

@@ -1,5 +1,6 @@
 package com.leumas.launcher.data.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -30,6 +31,10 @@ data class AppEntity(
     val accent: Int? = null,
     /** When artwork was last looked up on the web (0 = never). */
     val artCheckedAt: Long = 0,
+    /** Starred: first on the home screen and in the hero. */
+    @ColumnInfo(defaultValue = "0") val favourite: Boolean = false,
+    /** The user's own name for it. */
+    val customName: String? = null,
 )
 
 /** The artwork in use for one slot of one app. [pinned] art was picked by hand and is never replaced. */

@@ -14,9 +14,19 @@ import com.leumas.launcher.data.db.Category
 import com.leumas.launcher.data.db.ChannelEntity
 import com.leumas.launcher.data.live.GameState
 import com.leumas.launcher.data.live.NuvioLinks
+import com.leumas.launcher.data.live.Team
 import com.leumas.launcher.data.media.MeeTubeConnector
 import com.leumas.launcher.data.media.NowPlayingListener
+import com.leumas.launcher.data.media.CatalogueLink
+import com.leumas.launcher.data.settings.Folder
+import com.leumas.launcher.data.settings.HeroSource
+import com.leumas.launcher.data.settings.HomeRow
 import com.leumas.launcher.data.settings.LauncherSettings
+import com.leumas.launcher.data.settings.RowKind
+import com.leumas.launcher.data.settings.WidgetSpot
+import com.leumas.launcher.data.settings.edit
+import com.leumas.launcher.data.settings.move
+import com.leumas.launcher.ui.home.heroMix
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
@@ -24,6 +34,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -45,8 +56,9 @@ import java.io.IOException
 class LauncherViewModel(application: Application) : AndroidViewModel(application), HomeActions {
     private val c = (application as LauncherApp).container
 
-    private val filter = MutableStateFlow<Category?>(null)
-    private val selectedKey = MutableStateFlow<String?>(null)
+    /** What the hero shows: put there by its own cycle, or [byHand]. */
+    private data class Stage(val key: String? = null, val byHand: Boolean = false)
+    private val stage = MutableStateFlow(Stage())
     private val clock = MutableStateFlow(System.currentTimeMillis())
     /** Bumped when an app is installed or removed, so Nuvio and MeeTube are looked for again. */
     private val installed = c.apps.apps.filterNotNull()
@@ -63,7 +75,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private data class Media(
         val watching: List<com.leumas.launcher.data.db.WatchingEntity>, val channels: List<HomeItem.Channel>,
-        val games: List<HomeItem.Game>, val videos: List<HomeItem.Video>,
+        val games: List<HomeItem.Game>, val videos: List<HomeItem.Video>, val music: List<HomeItem.Video>, val releases: com.leumas.launcher.data.media.ReleasesRepository.Shelves,
     )
 
     private val channels = combine(
@@ -79,8 +91,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private val media = combine(
-        c.database.watching().observe(), channels, c.sports.games, c.meeTube.items,
-    ) { watching, tv, games, videos -> Media(watching, tv, games.map(HomeItem::Game), videos.map(HomeItem::Video)) }
+        c.database.watching().observe(), channels, c.sports.games,
+        combine(c.uploads.videos, c.meeTube.items, ::Pair), c.releases.shelves,
+    ) { watching, tv, games, (videos, music), releases ->
+        Media(watching, tv, games.map(HomeItem::Game), videos.map { HomeItem.Video(it) }, music.map { HomeItem.Video(it, music = true) }, releases)
+    }
 
     private data class Apps(val visible: List<HomeItem.App>, val binned: List<HomeItem.App>)
 
@@ -103,25 +118,27 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     val state: StateFlow<HomeState> = combine(
-        appCards, media, partners, combine(filter, selectedKey, clock) { f, s, t -> Triple(f, s, t) },
-    ) { apps, media, (settings, nuvio, meetube), (filter, selectedKey, now) ->
+        appCards, media, partners, combine(stage, clock) { s, t -> s to t },
+    ) { apps, media, (settings, nuvio, meetube), (stage, now) ->
         val labels = (apps.visible + apps.binned).associate { it.packageName to it.title }
         val watching = media.watching.filter { it.packageName in labels }
             .filter { it.durationMs <= 0 || it.positionMs < it.durationMs * 0.95 }
             .map { HomeItem.Watching(it, labels.getValue(it.packageName)) }
         val recents = apps.visible.filter { it.saved.lastOpened > 0 }.sortedByDescending { it.saved.lastOpened }.take(12)
-        val games = if (nuvio != null || settings.leagues.isNotEmpty()) media.games else emptyList()
-        val all = sequence {
-            yieldAll(apps.visible); yieldAll(watching); yieldAll(media.channels); yieldAll(games); yieldAll(media.videos)
-        }
-        HomeState(
+        val games = if (nuvio != null || settings.leagues.isNotEmpty() || settings.teams.isNotEmpty()) media.games else emptyList()
+        val base = HomeState(
             ready = true, apps = apps.visible, binned = apps.binned, recents = recents, watching = watching,
-            channels = media.channels, games = games, videos = media.videos, filter = filter,
-            selected = all.firstOrNull { it.key == selectedKey }
-                ?: (if (filter == null) recents.firstOrNull() else null)
-                ?: apps.visible.firstOrNull { filter == null || it.category == filter },
+            channels = media.channels, games = games,
+            videos = if (meetube != null) media.videos else emptyList(), music = if (meetube != null) media.music else emptyList(), releases = media.releases.fresh.map(HomeItem::Release),
+            topShows = media.releases.shows.map(HomeItem::Release), topFilms = media.releases.films.map(HomeItem::Release),
             now = now, settings = settings, nuvioPackage = nuvio, meeTubePackage = meetube,
         )
+        val hero = heroMix(base)
+        val all = sequence {
+            yieldAll(hero); yieldAll(base.apps); yieldAll(watching); yieldAll(base.channels); yieldAll(games); yieldAll(base.videos); yieldAll(base.music); yieldAll(base.releases); yieldAll(base.topShows); yieldAll(base.topFilms)
+        }
+        val current = all.firstOrNull { it.key == stage.key }
+        base.copy(hero = hero, selected = current ?: hero.firstOrNull() ?: base.apps.firstOrNull(), picked = stage.byHand && current != null)
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeState())
 
     // ---- live TV browser
@@ -136,8 +153,86 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     init {
         // New apps, and apps whose artwork was reset, are looked up as soon as they appear.
+        partners.map { it.second }.distinctUntilChanged().onEach { c.nuvio.match(it) }.launchIn(viewModelScope)
         installed.debounce(400).onEach { c.art.resolveMissing(it) }.launchIn(viewModelScope)
     }
+
+    // ---- rows
+
+    fun editRow(id: String, change: (HomeRow) -> HomeRow) = saveSettings { it.copy(rows = it.rows.edit(id, change)) }
+    fun moveRow(id: String, by: Int) = saveSettings { it.copy(rows = it.rows.move(id, by)) }
+
+    /** Adds a row at the top and opens it to be filled. */
+    fun addRow(kind: RowKind) {
+        val row = HomeRow(kind, id = java.util.UUID.randomUUID().toString())
+        viewModelScope.launch {
+            c.settings.update { it.copy(rows = listOf(row) + it.rows) }
+            state.first { s -> s.settings.rows.any { it.id == row.id } }
+            _overlay.value = Overlay.Row(row.id, fromSettings = true)
+        }
+    }
+
+    fun deleteRow(row: HomeRow) {
+        if (!row.kind.custom) return
+        row.widgets.forEach { c.widgets.delete(it.id) }
+        saveSettings { s ->
+            // Its folders move to Favourites rather than vanish.
+            s.copy(rows = s.rows.filterNot { it.id == row.id }, folders = s.folders.map { if (it.row == row.id) it.copy(row = RowKind.FAVOURITES.name) else it })
+        }
+        back()
+    }
+
+    // ---- folders
+
+    fun addFolder(rowId: String, first: HomeItem.App? = null) {
+        val folder = Folder(java.util.UUID.randomUUID().toString(), "New folder", rowId)
+        viewModelScope.launch {
+            c.settings.update { it.copy(folders = it.folders + folder) }
+            if (first != null) putInFolder(folder.id, first, true)
+            state.first { s -> s.settings.folders.any { it.id == folder.id } }
+            _picker.value = null
+            _overlay.value = Overlay.FolderEdit(folder.id)
+        }
+    }
+
+    fun editFolder(id: String, change: (Folder) -> Folder) = saveSettings { s -> s.copy(folders = s.folders.map { if (it.id == id) change(it) else it }) }
+
+    /** An app is in one folder at a time. */
+    fun putInFolder(id: String, app: HomeItem.App, inside: Boolean) = saveSettings { s ->
+        s.copy(folders = s.folders.map { f ->
+            val without = f.copy(apps = f.apps - app.packageName, cover = if (f.cover == app.packageName && !(inside && f.id == id)) "" else f.cover)
+            if (inside && f.id == id) without.copy(apps = f.apps - app.packageName + app.packageName) else if (inside || f.id == id) without else f
+        })
+    }
+
+    fun deleteFolder(id: String) {
+        _overlay.value = Overlay.None
+        saveSettings { s -> s.copy(folders = s.folders.filterNot { it.id == id }) }
+    }
+
+    suspend fun titles(link: CatalogueLink) = c.catalogues.titles(link)
+
+    suspend fun addonLists(link: String): List<CatalogueLink>? = c.catalogues.addon(link).also {
+        if (it == null) say("That isn't an add-on link") else if (it.isEmpty()) say("That add-on has no lists of films or series")
+    }?.ifEmpty { null }
+
+    fun widgetChoices() = c.widgets.choices()
+    fun widgetName(spot: WidgetSpot): String? = c.widgets.info(spot.id)?.loadLabel(getApplication<Application>().packageManager)
+
+    fun widgetAdded(rowId: String, spot: WidgetSpot) = editRow(rowId) { it.copy(widgets = it.widgets + spot) }
+
+    fun moveWidget(rowId: String, at: Int, by: Int) = editRow(rowId) { row ->
+        if (at !in row.widgets.indices || at + by !in row.widgets.indices) row
+        else row.copy(widgets = row.widgets.toMutableList().apply { add(at + by, removeAt(at)) })
+    }
+
+    fun removeWidget(rowId: String, spot: WidgetSpot) {
+        c.widgets.delete(spot.id)
+        editRow(rowId) { row -> row.copy(widgets = row.widgets.filterNot { it.id == spot.id }) }
+    }
+
+    override fun widgetView(context: android.content.Context, spot: WidgetSpot) =
+        c.widgets.view(context, spot) as? com.leumas.launcher.data.apps.HoldableView
 
     private var foreground: Job? = null
 
@@ -151,9 +246,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 c.meeTube.refresh(partners.first().third)
             }
             launch {
-                c.settings.settings.map { it.leagues }.distinctUntilChanged().collect { leagues ->
-                    c.sports.refresh(leagues)
-                }
+                c.settings.settings.map { it.leagues to it.teams }.distinctUntilChanged().collectLatest { (leagues, teams) -> c.sports.refresh(leagues, teams) }
+            }
+            launch { c.settings.settings.map { it.follows }.distinctUntilChanged().collectLatest { c.uploads.refresh(it) } }
+            launch {
+                // Only fetched when something will show it.
+                partners.map { (s, nuvio, _) -> nuvio != null && (s.rows.any { !it.hidden && it.kind in setOf(RowKind.NEW_RELEASES, RowKind.TOP_SHOWS, RowKind.TOP_FILMS) } || HeroSource.RELEASES in s.hero) }
+                    .distinctUntilChanged().collectLatest(::refreshReleases)
             }
             var minutes = 0
             while (isActive) {
@@ -164,10 +263,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 val soon = c.sports.games.value.any {
                     it.state == GameState.LIVE || (it.state == GameState.UPCOMING && it.start < System.currentTimeMillis() + 60_000)
                 }
-                if (soon || minutes % 15 == 0) launch { c.sports.refresh(c.settings.current().leagues) }
+                if (soon || minutes % 15 == 0) launch { c.settings.current().let { c.sports.refresh(it.leagues, it.teams) } }
+                if (minutes % 30 == 0) launch { c.uploads.refresh(c.settings.current().follows) }
             }
         }
     }
+
+    private suspend fun refreshReleases(wanted: Boolean) =
+        c.releases.refresh(wanted, c.database.watching().observe().first().map { it.title })
 
     fun onHidden() {
         foreground?.cancel()
@@ -181,7 +284,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     /** Back: closes whatever is open. A home screen itself has nothing behind it. */
     fun back() {
-        if (_picker.value != null) _picker.value = null else _overlay.value = Overlay.None
+        if (_picker.value != null) _picker.value = null
+        else _overlay.value = when (val now = _overlay.value) {
+            is Overlay.Row -> if (now.fromSettings) Overlay.Settings else Overlay.None
+            // Back to the folder, unless it has just been deleted.
+            is Overlay.FolderEdit -> if (state.value.settings.folders.any { it.id == now.id }) Overlay.Folder(now.id) else Overlay.None
+            else -> Overlay.None
+        }
     }
 
     private fun say(text: String) {
@@ -190,11 +299,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     // ---- home
 
-    override fun select(item: HomeItem) { selectedKey.value = item.key }
+    override fun select(item: HomeItem) { stage.value = Stage(item.key, byHand = true) }
 
-    override fun filter(category: Category?) {
-        filter.value = category
-        selectedKey.value = null
+    override fun step(by: Int) {
+        val s = state.value
+        if (s.hero.isEmpty()) return
+        val at = s.hero.indexOfFirst { it.key == s.selected?.key }
+        stage.value = Stage(s.hero[if (at < 0) 0 else (at + by).mod(s.hero.size)].key)
     }
 
     override fun show(overlay: Overlay) {
@@ -203,7 +314,6 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun open(item: HomeItem) {
-        selectedKey.value = item.key
         val s = state.value
         when (item) {
             is HomeItem.App -> {
@@ -211,12 +321,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
             is HomeItem.Channel -> {
                 viewModelScope.launch { c.liveTv.watched(item.channel) }
-                nuvio { NuvioLinks.channel(it, item.channel.key) }
+                nuvio(c.nuvio.channel(item.channel.key))
             }
-            is HomeItem.Game -> nuvio { NuvioLinks.game(it, item.game.nuvioId) }
+            is HomeItem.Game -> nuvio(c.nuvio.game(item.game.nuvioId))
+            is HomeItem.Release -> nuvio(c.nuvio.title(item.info.type, item.info.id))
             is HomeItem.Video -> s.meeTubePackage?.let { if (!c.meeTube.openVideo(it, item.video.videoId)) c.apps.launch(it) }
                 ?: say("MeeTube isn't installed")
             is HomeItem.Watching -> resume(item)
+            is HomeItem.Folder -> _overlay.value = Overlay.Folder(item.folder.id)
+            is HomeItem.Widget -> Unit // it takes its own touches
         }
     }
 
@@ -227,13 +340,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (!c.apps.launch(pkg)) say("${item.appLabel} can't be opened")
     }
 
-    private fun nuvio(link: (String) -> String) {
+    private fun nuvio(link: String?) {
         val pkg = state.value.nuvioPackage ?: return say("Install Nuvio + IPTV, or choose the app in Settings")
         // Forks without this link still open, on their own home page.
-        if (!c.nuvio.open(pkg, link(pkg)) && !c.apps.launch(pkg)) say("Nuvio couldn't be opened")
+        if ((link == null || !c.nuvio.open(pkg, link)) && !c.apps.launch(pkg)) say("Nuvio couldn't be opened")
     }
 
-    override fun openSports() = nuvio { NuvioLinks.sports() }
+    override fun openSports() = nuvio(c.nuvio.sports())
 
     override fun openMeeTube(shortcut: MeeTubeConnector.Shortcut) {
         val pkg = state.value.meeTubePackage ?: return say("MeeTube isn't installed")
@@ -248,6 +361,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun closeMenu() { _picker.value = null }
+    fun favourite(app: HomeItem.App, on: Boolean) { viewModelScope.launch { c.apps.setFavourite(app.packageName, on) } }
+    fun rename(app: HomeItem.App, name: String) { viewModelScope.launch { c.apps.rename(app.packageName, name) } }
     fun appInfo(app: HomeItem.App) = c.apps.openAppInfo(app.packageName)
     fun uninstall(app: HomeItem.App) = c.apps.requestUninstall(app.packageName)
     fun setCategory(app: HomeItem.App, category: Category) { viewModelScope.launch { c.apps.setCategory(app.packageName, category) } }
@@ -331,6 +446,41 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             c.settings.update { it.copy(steamGridDbKey = steamGridDb, googleKey = googleKey, googleCx = googleCx) }
             c.art.recheckAll()
             say(if (accepted == null) "Saved. It'll be checked when you're online" else "Saved. Finding artwork…")
+        }
+    }
+
+    /** What the installed Nuvio can be asked to open. */
+    val nuvioLinks = c.nuvio.patterns
+
+    private val _teams = MutableStateFlow<List<Team>?>(emptyList())
+    /** The teams of the competition being looked at in Settings; null while they load. */
+    val teams = _teams.asStateFlow()
+    private var teamSearch: Job? = null
+
+    fun loadTeams(league: String) {
+        teamSearch?.cancel()
+        _teams.value = null
+        teamSearch = viewModelScope.launch {
+            val found = c.sports.teams(league)
+            _teams.value = found
+            if (found.isEmpty()) say("Couldn't load the teams")
+        }
+    }
+
+    fun toggleTeam(team: Team) = saveSettings { s ->
+        s.copy(teams = if (s.teams.any { it.key == team.key }) s.teams.filterNot { it.key == team.key } else s.teams + team)
+    }
+
+    fun follow(text: String) {
+        viewModelScope.launch {
+            val channel = try {
+                c.uploads.find(text)
+            } catch (e: IOException) {
+                return@launch say("YouTube couldn't be reached")
+            }
+            if (channel == null) return@launch say("No channel found. Try its youtube.com/channel/… link")
+            c.settings.update { s -> s.copy(follows = s.follows.filterNot { it.id == channel.id } + channel) }
+            say("Following ${channel.name}")
         }
     }
 

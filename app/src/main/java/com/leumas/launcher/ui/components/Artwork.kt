@@ -1,8 +1,10 @@
 package com.leumas.launcher.ui.components
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.BiasAlignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
@@ -69,7 +72,7 @@ fun PosterArt(app: HomeItem.App, modifier: Modifier = Modifier, caption: Boolean
             }
         }
         // Bottom vignette, so the caption reads on any art.
-        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.82f))))
+        if (caption) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.82f))))
         if (caption) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp)) {
             if (app.grid != null && app.logo != null && !app.gridHasTitle) {
                 LogoPlate(app, Modifier.fillMaxWidth(0.78f).size(width = 160.dp, height = 40.dp), Alignment.BottomStart)
@@ -117,9 +120,22 @@ private fun IconUnderGlass(app: HomeItem.App, fraction: Float) {
     }
 }
 
-/** The wide backdrop for an app. */
+/** A brand card: the logo (or the icon) alone on near-black, the way streaming apps show services. */
 @Composable
-fun HeroArt(app: HomeItem.App, modifier: Modifier = Modifier) {
+fun BrandArt(app: HomeItem.App, modifier: Modifier = Modifier) {
+    val accent = accentOf(app.saved.accent)
+    Box(modifier.background(Brush.verticalGradient(listOf(lerp(accent, Color.Black, 0.62f), Color(0xFF050505)))), Alignment.Center) {
+        if (app.logo != null) LogoPlate(app, Modifier.fillMaxWidth(0.7f).fillMaxHeight(0.5f))
+        else Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(7.dp)) {
+            AsyncImage(AppIcon(app.packageName), null, Modifier.size(50.dp))
+            Text(app.title, Modifier.padding(horizontal = 10.dp), style = MaterialTheme.typography.titleSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+/** The wide backdrop for an app. Without [logo] room is left below for the hero's own title. */
+@Composable
+fun HeroArt(app: HomeItem.App, modifier: Modifier = Modifier, logo: Boolean = true, underBar: Boolean = false) {
     val accent = accentOf(app.saved.accent)
     Box(modifier.mesh(accent)) {
         when {
@@ -130,14 +146,14 @@ fun HeroArt(app: HomeItem.App, modifier: Modifier = Modifier) {
                 Box(Modifier.fillMaxSize().background(Ink.copy(alpha = 0.25f)))
                 AsyncImage(
                     artModel(app.grid), null,
-                    Modifier.align(Alignment.CenterEnd).padding(end = 36.dp).fillMaxHeight(0.8f)
+                    (if (logo) Modifier.align(Alignment.CenterEnd).padding(end = 20.dp).fillMaxHeight(0.8f) else Modifier.align(BiasAlignment(0f, if (underBar) -0.25f else -0.6f)).fillMaxHeight(if (underBar) 0.36f else 0.47f))
                         .shadow(28.dp, RoundedCornerShape(18.dp)).clip(RoundedCornerShape(18.dp)),
                     contentScale = ContentScale.FillHeight,
                 )
             }
             else -> Box(Modifier.fillMaxSize()) {
                 IconHaze(app)
-                Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.42f)) { IconUnderGlass(app, 0.5f) }
+                Box(if (logo) Modifier.align(Alignment.CenterEnd).fillMaxHeight().fillMaxWidth(0.42f) else Modifier.align(BiasAlignment(0f, if (underBar) -0.2f else -0.55f)).size(if (underBar) 150.dp else 210.dp)) { IconUnderGlass(app, 0.5f) }
             }
         }
     }

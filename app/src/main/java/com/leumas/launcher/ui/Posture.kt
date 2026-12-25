@@ -29,4 +29,6 @@ interface SystemHooks {
     fun askToBeHome()
     fun askToSeeMedia()
     fun openLink(url: String)
+    /** Asks Android for the widget, sets it up and puts it on the row. */
+    fun addWidget(rowId: String, choice: com.leumas.launcher.data.apps.WidgetChoice)
 }

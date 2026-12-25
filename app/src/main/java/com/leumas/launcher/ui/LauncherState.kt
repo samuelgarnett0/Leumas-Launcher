@@ -11,6 +11,7 @@ import com.leumas.launcher.data.db.TvSourceEntity
 import com.leumas.launcher.data.db.WatchingEntity
 import com.leumas.launcher.data.live.Fixture
 import com.leumas.launcher.data.media.MeeTubeItem
+import com.leumas.launcher.data.media.Title
 import com.leumas.launcher.data.settings.LauncherSettings
 
 /** Anything that can be selected on the home screen and shown in the hero. */
@@ -25,7 +26,7 @@ sealed interface HomeItem {
         val gridHasTitle: Boolean = false,
     ) : HomeItem {
         override val key get() = "app:${app.packageName}"
-        override val title get() = app.label
+        override val title get() = saved.customName ?: app.label
         val packageName get() = app.packageName
         val category get() = Category.of(saved.category)
     }
@@ -40,9 +41,26 @@ sealed interface HomeItem {
         override val title get() = game.title
     }
 
-    data class Video(val video: MeeTubeItem) : HomeItem {
+    data class Video(val video: MeeTubeItem, val music: Boolean = false) : HomeItem {
         override val key get() = "yt:${video.videoId}"
         override val title get() = video.title
+    }
+
+    /** A film or series that's new in Nuvio's catalogue. */
+    data class Release(val info: Title) : HomeItem {
+        override val key get() = "new:${info.id}"
+        override val title get() = info.name
+    }
+
+    /** A card with more inside. */
+    data class Folder(val folder: com.leumas.launcher.data.settings.Folder, val apps: List<App>) : HomeItem {
+        override val key get() = "folder:${folder.id}"
+        override val title get() = folder.name
+    }
+
+    data class Widget(val spot: com.leumas.launcher.data.settings.WidgetSpot) : HomeItem {
+        override val key get() = "widget:${spot.id}"
+        override val title get() = "Widget"
     }
 
     data class Watching(val item: WatchingEntity, val appLabel: String) : HomeItem {
@@ -53,8 +71,13 @@ sealed interface HomeItem {
 
 sealed interface Overlay {
     data object None : Overlay
-    data object Drawer : Overlay
+    /** Every app; [category] to start with one kind, [search] to start typing. */
+    data class Drawer(val category: Category? = null, val search: Boolean = false) : Overlay
     data object Settings : Overlay
+    /** One carousel's name, look and contents. */
+    data class Row(val id: String, val fromSettings: Boolean = false) : Overlay
+    data class Folder(val id: String) : Overlay
+    data class FolderEdit(val id: String) : Overlay
     data object Sorter : Overlay
     data object LiveTv : Overlay
 }
@@ -69,22 +92,29 @@ data class HomeState(
     val channels: List<HomeItem.Channel> = emptyList(),
     val games: List<HomeItem.Game> = emptyList(),
     val videos: List<HomeItem.Video> = emptyList(),
-    val filter: Category? = null,
+    val music: List<HomeItem.Video> = emptyList(),
+    val releases: List<HomeItem.Release> = emptyList(),
+    val topShows: List<HomeItem.Release> = emptyList(),
+    val topFilms: List<HomeItem.Release> = emptyList(),
+    /** What the hero cycles through. */
+    val hero: List<HomeItem> = emptyList(),
+    /** What the hero shows now. */
     val selected: HomeItem? = null,
+    /** Chosen by hand rather than by the cycle: its card is highlighted, and it stays a while. */
+    val picked: Boolean = false,
     val now: Long = 0,
     val settings: LauncherSettings = LauncherSettings(),
     val nuvioPackage: String? = null,
     val meeTubePackage: String? = null,
 ) {
-    val shown: List<HomeItem.App> get() = if (filter == null) apps else apps.filter { it.category == filter }
+    val favourites: List<HomeItem.App> get() = apps.filter { it.saved.favourite }
     val unsorted: Int get() = apps.count { !it.saved.triaged || !it.saved.categorised }
-    val showsMedia: Boolean get() = filter == null || filter == Category.MEDIA
 }
 
 data class PickerState(
     val app: HomeItem.App,
     val slot: ArtSlot = ArtSlot.GRID,
-    val query: String = app.title,
+    val query: String = app.app.label,
     val loading: Boolean = false,
     val offline: Boolean = false,
     val results: List<ArtCandidate> = emptyList(),
@@ -102,10 +132,12 @@ data class LiveBrowserState(
 /** Everything the screens can ask for. */
 interface HomeActions {
     fun select(item: HomeItem)
+    /** Moves the hero on (1) or back (-1). */
+    fun step(by: Int)
     fun open(item: HomeItem)
     fun menu(app: HomeItem.App)
-    fun filter(category: Category?)
     fun show(overlay: Overlay)
     fun openSports()
+    fun widgetView(context: android.content.Context, spot: com.leumas.launcher.data.settings.WidgetSpot): com.leumas.launcher.data.apps.HoldableView? = null
     fun openMeeTube(shortcut: com.leumas.launcher.data.media.MeeTubeConnector.Shortcut)
 }

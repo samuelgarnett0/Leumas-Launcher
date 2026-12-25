@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.view.PixelCopy
 import androidx.activity.ComponentActivity
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.LocalContentColor
@@ -20,7 +21,18 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.hasAnyDescendant
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.swipeDown
+import androidx.compose.ui.test.swipeUp
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import com.leumas.launcher.data.db.Category
@@ -30,8 +42,6 @@ import com.leumas.launcher.ui.HomeItem
 import com.leumas.launcher.ui.HomeState
 import com.leumas.launcher.ui.Overlay
 import com.leumas.launcher.ui.Posture
-import com.leumas.launcher.ui.accent
-import com.leumas.launcher.ui.components.AmbientBackground
 import com.leumas.launcher.ui.drawer.DrawerScreen
 import com.leumas.launcher.ui.home.HomeScreen
 import com.leumas.launcher.ui.sorter.SortDecision
@@ -63,11 +73,12 @@ class ScreensTest {
 
     private val opened = ArrayList<HomeItem>()
     private val selected = ArrayList<HomeItem>()
+    private val steps = ArrayList<Int>()
     private val actions = object : HomeActions {
         override fun select(item: HomeItem) { selected += item }
         override fun open(item: HomeItem) { opened += item }
         override fun menu(app: HomeItem.App) = Unit
-        override fun filter(category: Category?) = Unit
+        override fun step(by: Int) { steps += by }
         override fun show(overlay: Overlay) = Unit
         override fun openSports() = Unit
         override fun openMeeTube(shortcut: MeeTubeConnector.Shortcut) = Unit
@@ -92,7 +103,7 @@ class ScreensTest {
     private fun show(state: HomeState, content: @Composable () -> Unit) = compose.setContent {
         LeumasTheme {
             CompositionLocalProvider(LocalContentColor provides Color.White) {
-                Box(Modifier.fillMaxSize()) { AmbientBackground(state.selected.accent); content() }
+                Box(Modifier.fillMaxSize().background(Color.Black)) { content() }
             }
         }
     }
@@ -115,22 +126,74 @@ class ScreensTest {
     private fun home(name: String, unfolded: Boolean, select: (HomeState) -> HomeItem? = { it.selected }) {
         val state = Samples.home(Samples.apps(sorted = true, art = ::art)).let { it.copy(selected = select(it)) }
         show(state) { HomeScreen(state, Posture(unfolded), actions, emptyFlow(), true) }
-        compose.onNodeWithText("Media").assertIsDisplayed()
+        compose.onNodeWithContentDescription("Home").assertIsDisplayed()
         shoot(name)
+        compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("Continue"))).performScrollToIndex(3)
+        shoot("$name-rows")
+        compose.onNode(hasScrollToIndexAction() and hasAnyDescendant(hasText("Sport"))).performScrollToIndex(7)
+        shoot("$name-more")
     }
 
     @Test @Config(qualifiers = INNER) fun `home unfolded`() {
         home("home-unfolded", true)
-        // First tap shows it in the hero, without opening it.
-        compose.onNodeWithContentDescription("Nuvio").performClick()
-        assertEquals("Nuvio", selected.last().title)
-        assertEquals(0, opened.size)
-        compose.onNodeWithText("Launch").performClick()
-        assertEquals("Star Harbour", opened.single().title)
+        compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(0)
+        compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToNode(hasContentDescription("Courier Rush"))
+        compose.onNodeWithContentDescription("Courier Rush").performClick()
+        assertEquals("Courier Rush", opened.single().title)
+    }
+
+    /** Nuvio's own bar, measured from its screenshots and source. If this fails, the bar jumps when Nuvio opens. */
+    @Test @Config(qualifiers = COVER) fun `the dock is the size of Nuvio's bar, shrinks with it, and can be slid along`() {
+        val state = Samples.home()
+        val shown = ArrayList<Any>()
+        val recording = object : HomeActions by actions { override fun show(overlay: com.leumas.launcher.ui.Overlay) { shown += overlay } }
+        show(state) { HomeScreen(state, Posture(false), recording, emptyFlow(), true) }
+        fun tab(name: String) = compose.onNodeWithContentDescription(name).getUnclippedBoundsInRoot()
+        fun check(width: Float, height: Float) {
+            assertEquals(width, (tab("More").right - tab("Home").left).value + 8, 1f)
+            assertEquals(height, (tab("Home").bottom - tab("Home").top).value, 1f)
+            assertEquals(751f - 14, tab("Home").bottom.value, 1f)
+            assertEquals(475f / 2, (tab("More").right + tab("Home").left).value / 2, 1f)
+        }
+        check(400f, 64f)
+        val page = compose.onAllNodes(hasScrollToIndexAction()).onFirst()
+        page.performTouchInput { swipeUp(startY = height * 0.7f, endY = height * 0.3f) }
+        compose.waitForIdle(); check(359f, 48f)
+        page.performTouchInput { swipeDown(startY = height * 0.4f, endY = height * 0.6f) }
+        compose.waitForIdle(); check(400f, 64f)
+        compose.onNodeWithContentDescription("Home").performTouchInput { swipe(center, center + androidx.compose.ui.geometry.Offset(width * 2f, 0f), 300) }
+        compose.waitForIdle()
+        assertEquals(listOf<Any>(com.leumas.launcher.ui.Overlay.Drawer()), shown)
+    }
+
+    @Test @Config(qualifiers = INNER) fun `held wide, the dock is Nuvio's small bar at the top`() {
+        val state = Samples.home()
+        show(state) { HomeScreen(state, Posture(true), actions, emptyFlow(), true) }
+        val home = compose.onNodeWithContentDescription("Home").getUnclippedBoundsInRoot()
+        assertEquals(48f, (home.bottom - home.top).value, 1f)
+        assertEquals(10f, home.top.value, 1f)
+        assertEquals(300f, (compose.onNodeWithContentDescription("More").getUnclippedBoundsInRoot().right - home.left).value + 8, 1f)
     }
 
     @Test @Config(qualifiers = INNER_TALL) fun `home unfolded, turned, with a match`() = home("home-unfolded-tall-match", true) { it.games.first() }
-    @Test @Config(qualifiers = COVER) fun `home folded`() = home("home-folded", false) { it.apps[1] }
+    @Test @Config(qualifiers = COVER) fun `home folded`() = home("home-folded", false) { it.apps[2] }
+    @Test @Config(qualifiers = COVER) fun `home folded, a new series`() = home("home-folded-release", false) { it.releases.first() }
+
+    @Test @Config(qualifiers = COVER) fun `hero moves on by itself, waits for a finger, and opens on tap`() {
+        val state = Samples.home()
+        compose.mainClock.autoAdvance = false
+        show(state) { HomeScreen(state, Posture(false), actions, emptyFlow(), true) }
+        compose.mainClock.advanceTimeBy(7_000)
+        assertEquals(0, steps.size)
+        compose.mainClock.advanceTimeBy(2_000)
+        assertEquals(listOf(1), steps)
+        compose.mainClock.autoAdvance = true
+        compose.onNodeWithText("LAUNCH").performTouchInput { swipeLeft(startX = 300f, endX = -300f) }
+        compose.waitForIdle()
+        assertEquals(1, steps.last())
+        compose.onNodeWithText("LAUNCH").performClick()
+        assertEquals("Star Harbour", opened.single().title)
+    }
 
     @Test @Config(qualifiers = INNER) fun `drawer unfolded`() {
         val state = Samples.home(Samples.apps(sorted = true, art = ::art))

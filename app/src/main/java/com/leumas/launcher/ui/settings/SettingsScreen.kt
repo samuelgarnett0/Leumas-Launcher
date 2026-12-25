@@ -42,7 +42,19 @@ import com.leumas.launcher.ui.SystemHooks
 import com.leumas.launcher.ui.components.GlassField
 import com.leumas.launcher.ui.components.OverlayBar
 import com.leumas.launcher.ui.components.OverlayScaffold
+import com.leumas.launcher.ui.components.GlassIconButton
 import com.leumas.launcher.ui.components.Pill
+import com.leumas.launcher.data.settings.HeroSource
+import com.leumas.launcher.data.settings.RowKind
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.leumas.launcher.ui.components.glass
 import com.leumas.launcher.ui.sorter.BinRow
 import com.leumas.launcher.ui.theme.Ink
@@ -58,10 +70,13 @@ fun SettingsScreen(state: HomeState, live: LiveBrowserState, posture: Posture, s
             contentPadding = PaddingValues(side, 0.dp, side, 32.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalItemSpacing = 14.dp,
         ) {
             item { HomeSection(state, system, vm) }
+            item { HeroSection(state, vm) }
+            item { RowsSection(state, vm) }
             item { ArtSection(state, system, vm) }
             item { LiveSection(state, live, vm) }
             item { SportSection(state, vm) }
-            item { MediaSection(state, system) }
+            item { TeamsSection(state, vm) }
+            item { MediaSection(state, system, vm) }
             if (state.binned.isNotEmpty()) item {
                 Section("Bin", "Hidden from the home screen and search. Still installed.") {
                     state.binned.forEach { app -> BinRow(app, { vm.uninstall(app) }, { vm.bin(app, false) }) }
@@ -79,8 +94,78 @@ private fun HomeSection(state: HomeState, system: SystemHooks, vm: LauncherViewM
         Pill(if (system.isDefaultHome) "Change home app" else "Make it my home screen", selected = !system.isDefaultHome) { system.askToBeHome() }
         Pill(if (state.unsorted > 0) "Sort ${state.unsorted} apps" else "App sorter") { vm.show(Overlay.Sorter) }
     }
-    Toggle("Open apps with one tap when unfolded", "Off: the first tap shows an app at the top, the second opens it.", state.settings.oneTapLaunch) { on ->
-        vm.saveSettings { it.copy(oneTapLaunch = on) }
+    Note("Hold any app for its artwork, category and favourite star. Swipe the top banner to move through it.")
+}
+
+@Composable
+private fun HeroSection(state: HomeState, vm: LauncherViewModel) = Section(
+    "Top banner", "It moves through these by itself, with more of what you open most.",
+) {
+    val s = state.settings
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        HeroSource.entries.forEach { source ->
+            val on = source in s.hero
+            Pill(source.label, selected = on) { vm.saveSettings { it.copy(hero = if (on) it.hero - source else it.hero + source) } }
+        }
+    }
+    Text("Change every", style = MaterialTheme.typography.titleSmall)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(5, 8, 15, 30, 0).forEach { n ->
+            Pill(if (n == 0) "Don't change" else "$n seconds", selected = s.heroSeconds == n) { vm.saveSettings { it.copy(heroSeconds = n) } }
+        }
+    }
+}
+
+@Composable
+private fun RowsSection(state: HomeState, vm: LauncherViewModel) = Section(
+    "Rows", "Tap a row for its name, card shape and size. You can also hold a row's title on the home screen.",
+) {
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Pill("Add widgets", icon = Icons.Rounded.Add) { vm.addRow(RowKind.WIDGETS) }
+        Pill("Add a row of apps", icon = Icons.Rounded.Add) { vm.addRow(RowKind.APPS) }
+    }
+    Column {
+        state.settings.rows.forEach { row ->
+            androidx.compose.runtime.key(row.id) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    GlassIconButton(Icons.Rounded.KeyboardArrowUp, "Move ${row.title} up", bare = true) { vm.moveRow(row.id, -1) }
+                    GlassIconButton(Icons.Rounded.KeyboardArrowDown, "Move ${row.title} down", bare = true) { vm.moveRow(row.id, 1) }
+                    Column(Modifier.weight(1f).clickable(onClickLabel = "Change this row") { vm.show(Overlay.Row(row.id, fromSettings = true)) }.padding(8.dp)) {
+                        Text(row.title, style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            if (row.kind == RowKind.WIDGETS) "${row.widgets.size} widgets" else "${row.shape.label}, ${row.size.label.lowercase()}",
+                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Box(Modifier.toggleable(!row.hidden, role = Role.Switch) { on -> vm.editRow(row.id) { it.copy(hidden = !on) } }.semantics { contentDescription = "Show ${row.title}" }) { GlassSwitch(!row.hidden) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TeamsSection(state: HomeState, vm: LauncherViewModel) = Section(
+    "My teams", "Their next matches come first, on the home screen and in the top banner. Teams you follow in Nuvio + IPTV arrive with its backup file.",
+) {
+    val mine = state.settings.teams
+    if (mine.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        mine.forEach { team -> Pill(team.name, icon = Icons.Rounded.Close) { vm.toggleTeam(team) } }
+    }
+    var league by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
+    val teams by vm.teams.collectAsStateWithLifecycle()
+    Text("Add a team from", style = MaterialTheme.typography.titleSmall)
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        LEAGUES.filter { it.hasTeams }.forEach { l -> Pill(l.name, selected = league == l.id) { league = l.id; query = ""; vm.loadTeams(l.id) } }
+    }
+    if (league != null) {
+        val found = teams?.filter { query.isBlank() || it.name.contains(query.trim(), ignoreCase = true) }
+        if (teams.orEmpty().size > 24) GlassField(query, { query = it }, "Find a team")
+        if (found == null) Note("Loading teams…")
+        else FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            found.take(60).forEach { team -> Pill(team.name, selected = mine.any { it.key == team.key }) { vm.toggleTeam(team) } }
+        }
     }
 }
 
@@ -117,6 +202,16 @@ private fun LiveSection(state: HomeState, live: LiveBrowserState, vm: LauncherVi
         val choices = vm.nuvioChoices()
         if (choices.size > 1) FlowRow(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
             choices.forEach { (pkg, name) -> Pill(name, selected = pkg == state.nuvioPackage) { vm.saveSettings { it.copy(nuvioPackage = pkg) } } }
+        }
+        if (nuvio != null) {
+            val links by vm.nuvioLinks.collectAsStateWithLifecycle()
+            Note(
+                "Matched to the version installed: " + listOfNotNull(
+                    "channels".takeIf { links.channel != null }, "matches".takeIf { links.game != null },
+                    "films and series".takeIf { links.title != null },
+                ).joinToString(", ") + if (links.hasLive) " open directly." else " open directly. This version has no live TV links, so channels and matches open the app itself.",
+            )
+            Note("Once it's running, it opens straight where you asked. To keep it running, open Recents, tap Nuvio's icon and choose Keep open. After a full close it plays its own intro first.")
         }
         Note(
             "Sync from the backup file Nuvio + IPTV exports in its Live TV settings. Export over the same file later and the launcher picks up the changes by itself.",
@@ -161,7 +256,7 @@ private fun SportSection(state: HomeState, vm: LauncherViewModel) = Section("Spo
 }
 
 @Composable
-private fun MediaSection(state: HomeState, system: SystemHooks) = Section(
+private fun MediaSection(state: HomeState, system: SystemHooks, vm: LauncherViewModel) = Section(
     "MeeTube and Continue", if (state.meeTubePackage != null) "MeeTube is connected." else "MeeTube isn't installed.",
 ) {
     Note(
@@ -169,10 +264,21 @@ private fun MediaSection(state: HomeState, system: SystemHooks) = Section(
             "Leumas only reads what a player says is playing, and keeps it on this phone.",
     )
     Pill(if (system.canSeeMedia) "Allowed. Manage" else "Allow Continue Watching", selected = !system.canSeeMedia) { system.askToSeeMedia() }
+    if (state.meeTubePackage != null) {
+        var channel by remember { mutableStateOf("") }
+        Note("MeeTube Music fills itself from the app. MeeTube can't share your subscriptions, so add channels here to see their new videos.")
+        GlassField(channel, { channel = it }, "YouTube channel link or @name", link = true)
+        Pill("Follow channel", enabled = channel.isNotBlank()) { vm.follow(channel); channel = "" }
+        if (state.settings.follows.isNotEmpty()) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            state.settings.follows.forEach { f ->
+                Pill(f.name, icon = Icons.Rounded.Close) { vm.saveSettings { s -> s.copy(follows = s.follows - f) } }
+            }
+        }
+    }
 }
 
 @Composable
-private fun Section(title: String, summary: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun Section(title: String, summary: String, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().glass(RoundedCornerShape(26.dp), 0.75f).padding(20.dp), Arrangement.spacedBy(13.dp)) {
         Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
@@ -183,7 +289,7 @@ private fun Section(title: String, summary: String, content: @Composable ColumnS
 }
 
 @Composable
-private fun Note(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+internal fun Note(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
 private fun Toggle(title: String, detail: String, on: Boolean, onChange: (Boolean) -> Unit) {
@@ -192,6 +298,11 @@ private fun Toggle(title: String, detail: String, on: Boolean, onChange: (Boolea
             Text(title, style = MaterialTheme.typography.titleSmall)
             Text(detail, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(on, null, colors = SwitchDefaults.colors(checkedTrackColor = Color.White, checkedThumbColor = Ink, uncheckedTrackColor = Color.White.copy(alpha = 0.12f), uncheckedThumbColor = Color.White))
+        GlassSwitch(on)
     }
+}
+
+@Composable
+private fun GlassSwitch(on: Boolean) {
+    Switch(on, null, colors = SwitchDefaults.colors(checkedTrackColor = Color.White, checkedThumbColor = Ink, uncheckedTrackColor = Color.White.copy(alpha = 0.12f), uncheckedThumbColor = Color.White))
 }

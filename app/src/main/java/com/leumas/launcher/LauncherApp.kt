@@ -10,13 +10,17 @@ import coil3.disk.directory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
 import com.leumas.launcher.data.apps.AppRepository
+import com.leumas.launcher.data.apps.Widgets
 import com.leumas.launcher.data.art.ArtApis
 import com.leumas.launcher.data.art.CoverArtRepository
 import com.leumas.launcher.data.db.LauncherDatabase
 import com.leumas.launcher.data.live.LiveTvRepository
 import com.leumas.launcher.data.live.NuvioLinks
 import com.leumas.launcher.data.live.SportsRepository
+import com.leumas.launcher.data.media.CataloguesRepository
 import com.leumas.launcher.data.media.MeeTubeConnector
+import com.leumas.launcher.data.media.ReleasesRepository
+import com.leumas.launcher.data.media.UploadsRepository
 import com.leumas.launcher.data.settings.SettingsStore
 import com.leumas.launcher.icons.AppIconFetcher
 import kotlinx.coroutines.CoroutineScope
@@ -71,6 +75,7 @@ class AppContainer(context: Context) {
     val database = LauncherDatabase.open(app)
     val settings = SettingsStore(app)
     val apps = AppRepository(app, database.apps(), scope)
+    val widgets = Widgets(app)
     val art = CoverArtRepository(
         context = app,
         http = http,
@@ -86,6 +91,9 @@ class AppContainer(context: Context) {
     )
     val liveTv = LiveTvRepository(app, http, database.tv(), settings)
     val sports = SportsRepository(api("https://site.api.espn.com/"))
-    val nuvio = NuvioLinks(app)
+    val nuvio = NuvioLinks(app, settings)
     val meeTube = MeeTubeConnector(app)
+    val uploads = UploadsRepository(http)
+    val catalogues = CataloguesRepository(api("https://v3-cinemeta.strem.io/"))
+    val releases = ReleasesRepository(api("https://v3-cinemeta.strem.io/"))
 }

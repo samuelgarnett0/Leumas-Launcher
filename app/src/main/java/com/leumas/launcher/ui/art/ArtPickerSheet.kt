@@ -31,6 +31,10 @@ import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -73,6 +77,9 @@ fun ArtPickerSheet(picker: PickerState, state: HomeState, posture: Posture, vm: 
     val app = (state.apps + state.binned).firstOrNull { it.packageName == picker.app.packageName } ?: picker.app
     val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(vm::pinLocal) }
     var link by remember(picker.app.packageName) { mutableStateOf<String?>(null) }
+    var renaming by remember(picker.app.packageName) { mutableStateOf(false) }
+    var filing by remember(picker.app.packageName) { mutableStateOf(false) }
+    var name by remember(app.packageName) { mutableStateOf(app.title) }
     val results = picker.results.filter { it.slot == picker.slot }
 
     Column(
@@ -91,9 +98,23 @@ fun ArtPickerSheet(picker: PickerState, state: HomeState, posture: Posture, vm: 
             Category.entries.forEach { c -> Pill(c.label, selected = app.category == c) { vm.setCategory(app, c) } }
         }
         Chips {
+            Pill(if (renaming) "Save name" else "Rename", icon = Icons.Rounded.Edit, selected = renaming) { if (renaming) vm.rename(app, name); renaming = !renaming }
+            Pill("Folder", icon = Icons.Rounded.Folder, selected = filing) { filing = !filing }
             Pill("App info", icon = Icons.Rounded.Info) { vm.appInfo(app) }
+            Pill(if (app.saved.favourite) "Favourite" else "Add to favourites", icon = Icons.Rounded.Star, selected = app.saved.favourite) { vm.favourite(app, !app.saved.favourite) }
             Pill(if (app.saved.hidden) "Put back" else "Bin", icon = Icons.Rounded.VisibilityOff) { vm.bin(app, !app.saved.hidden); vm.closeMenu() }
             if (!app.app.isSystem) Pill("Uninstall", icon = Icons.Rounded.Delete) { vm.uninstall(app) }
+        }
+        if (renaming) GlassField(
+            name, { name = it }, "Name, or empty for ${app.app.label}", Modifier.padding(horizontal = 20.dp), action = ImeAction.Done,
+            onDone = { vm.rename(app, name); renaming = false },
+        )
+        if (filing) Chips {
+            state.settings.folders.forEach { f ->
+                val inside = app.packageName in f.apps
+                Pill(f.name.ifBlank { "Folder" }, selected = inside) { vm.putInFolder(f.id, app, !inside) }
+            }
+            Pill("New folder", icon = Icons.Rounded.Add) { vm.addFolder(app.category.name, app) }
         }
         GlassField(
             picker.query, vm::pickerQuery, "Search for artwork", Modifier.padding(horizontal = 20.dp), Icons.Rounded.Search, action = ImeAction.Search, onDone = vm::findArt,

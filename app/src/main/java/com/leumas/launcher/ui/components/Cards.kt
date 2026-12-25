@@ -24,7 +24,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -109,21 +109,53 @@ fun LiftCard(
 
 @Composable
 fun PosterCard(
-    app: HomeItem.App, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier, onFocused: () -> Unit = {},
-) = LiftCard(app.title, selected, accentOf(app.saved.accent), onClick, modifier.aspectRatio(2f / 3f), onLongClick = onLongClick, onFocused = onFocused) {
-    PosterArt(app, Modifier.fillMaxSize())
+    app: HomeItem.App, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier, onFocused: () -> Unit = {}, caption: Boolean = true,
+) = LiftCard(app.title, selected, accentOf(app.saved.accent), onClick, if (caption) modifier.aspectRatio(2f / 3f) else modifier, if (caption) 20.dp else 12.dp, onLongClick = onLongClick, onFocused = onFocused) {
+    PosterArt(app, Modifier.fillMaxSize(), caption)
 }
+
+@Composable
+fun ReleaseCard(item: HomeItem.Release, rank: Int?, tag: String?, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, onFocused: () -> Unit = {}, wide: Boolean = false) =
+    LiftCard(listOfNotNull(rank?.toString(), item.title, tag).joinToString(", "), selected, channelColor(item.title), onClick, modifier, 12.dp, onFocused = onFocused) {
+        Box(Modifier.matchParentSize().mesh(channelColor(item.title)), Alignment.Center) {
+            Text(
+                item.title, Modifier.padding(8.dp), style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 4,
+                overflow = TextOverflow.Ellipsis, textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+            )
+        }
+        AsyncImage(if (wide) item.info.background ?: item.info.poster else item.info.poster, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+        if (wide) {
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.3f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.75f))))
+            AsyncImage(item.info.logo, null, Modifier.align(Alignment.Center).fillMaxWidth(0.62f).fillMaxHeight(0.42f), contentScale = ContentScale.Fit)
+        }
+        if (rank != null) {
+            Box(Modifier.matchParentSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.5f), 0.35f to Color.Transparent)))
+            Text(
+                "$rank", Modifier.align(Alignment.TopStart).padding(start = 9.dp),
+                style = MaterialTheme.typography.displaySmall.copy(
+                    fontWeight = androidx.compose.ui.text.font.FontWeight.ExtraBold,
+                    brush = Brush.verticalGradient(listOf(Color.White, Color(0xFFB9BDC4))),
+                    shadow = androidx.compose.ui.graphics.Shadow(Color.Black.copy(alpha = 0.6f), blurRadius = 8f),
+                ),
+            )
+        }
+        if (tag != null) Text(
+            tag, Modifier.align(Alignment.BottomCenter).clip(RoundedCornerShape(topStart = 7.dp, topEnd = 7.dp)).background(Color.Black.copy(alpha = 0.55f))
+                .padding(horizontal = 8.dp, vertical = 2.dp),
+            style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1,
+        )
+    }
 
 /** A 16:9 card with a picture, a caption and maybe a progress bar. */
 @Composable
 private fun WideCard(
     title: String, subtitle: String?, selected: Boolean, glow: Color, onClick: () -> Unit, modifier: Modifier, onFocused: () -> Unit,
     onLongClick: (() -> Unit)? = null, badge: String? = null, live: Boolean = false, progress: Float? = null, art: @Composable BoxScope.() -> Unit,
-) = LiftCard(listOfNotNull(badge, title, subtitle).joinToString(", "), selected, glow, onClick, modifier.aspectRatio(16f / 9f), 18.dp, onLongClick, onFocused) {
+) = LiftCard(listOfNotNull(badge, title, subtitle).joinToString(", "), selected, glow, onClick, modifier, 12.dp, onLongClick, onFocused) {
     art()
     Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.35f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.86f))))
-    if (badge != null) Badge(badge, live, Modifier.align(Alignment.TopStart).padding(10.dp))
-    Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 13.dp, vertical = 11.dp)) {
+    if (badge != null) Badge(badge, live, Modifier.align(Alignment.TopEnd).padding(7.dp))
+    Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 11.dp, vertical = 8.dp)) {
         Text(title, style = MaterialTheme.typography.titleSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
         if (!subtitle.isNullOrBlank()) {
             Text(subtitle, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.75f), maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -148,18 +180,19 @@ fun Badge(text: String, live: Boolean, modifier: Modifier = Modifier) {
 }
 
 @Composable
-fun AppCapsule(app: HomeItem.App, subtitle: String?, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier, onFocused: () -> Unit = {}) =
-    WideCard(app.title, subtitle, selected, accentOf(app.saved.accent), onClick, modifier, onFocused, onLongClick) { HeroArt(app, Modifier.fillMaxSize()) }
+fun AppCapsule(app: HomeItem.App, subtitle: String?, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier, onFocused: () -> Unit = {}, brand: Boolean = false) =
+    if (brand) LiftCard(app.title, selected, accentOf(app.saved.accent), onClick, modifier, 12.dp, onLongClick, onFocused) { BrandArt(app, Modifier.matchParentSize()) }
+    else WideCard(app.title, subtitle, selected, accentOf(app.saved.accent), onClick, modifier, onFocused, onLongClick) { HeroArt(app, Modifier.fillMaxSize()) }
 
 @Composable
 fun WatchingCard(item: HomeItem.Watching, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, onFocused: () -> Unit = {}) {
     val w = item.item
     WideCard(
-        w.title, listOfNotNull(w.subtitle, item.appLabel).joinToString("  ·  "), selected, Periwinkle, onClick, modifier, onFocused,
+        w.title, w.subtitle ?: item.appLabel, selected, Periwinkle, onClick, modifier, onFocused,
+        badge = if (w.durationMs > 0) "${(w.durationMs - w.positionMs).coerceAtLeast(0) / 60_000}m left" else item.appLabel,
         progress = if (w.durationMs > 0) w.positionMs.toFloat() / w.durationMs else null,
     ) {
         Picture(w.art)
-        PlayMark(Modifier.align(Alignment.TopEnd).padding(10.dp))
     }
 }
 
@@ -167,6 +200,40 @@ fun WatchingCard(item: HomeItem.Watching, selected: Boolean, onClick: () -> Unit
 fun VideoCard(item: HomeItem.Video, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, onFocused: () -> Unit = {}) =
     WideCard(item.title, item.video.subtitle, selected, Color(0xFFFF2D55), onClick, modifier, onFocused) {
         Picture(item.video.art)
+    }
+
+/** A folder: the artwork of one app inside, or a collage of the first four, on a stacked edge. */
+@Composable
+fun FolderCard(item: HomeItem.Folder, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier, named: Boolean = false) {
+    val cover = item.apps.firstOrNull { it.packageName == item.folder.cover }
+    LiftCard("${item.title}, folder", false, Periwinkle, onClick, modifier, 12.dp, onLongClick) {
+        if (cover != null) {
+            if (named || cover.grid == null) BrandArt(cover, Modifier.matchParentSize()) else PosterArt(cover, Modifier.matchParentSize(), caption = false)
+        } else Box(Modifier.matchParentSize().mesh(channelColor(item.title)), Alignment.Center) {
+            Column(Modifier.padding(bottom = if (named) 16.dp else 0.dp), Arrangement.spacedBy(8.dp)) {
+                item.apps.take(4).chunked(if (named) 4 else 2).forEach { line ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        line.forEach { app -> AsyncImage(com.leumas.launcher.icons.AppIcon(app.packageName), null, Modifier.size(38.dp).clip(RoundedCornerShape(10.dp))) }
+                    }
+                }
+            }
+            if (item.apps.isEmpty()) Icon(Icons.Rounded.Folder, null, Modifier.size(44.dp), tint = Color.White.copy(alpha = 0.8f))
+        }
+        if (named && cover == null) Text(
+            item.title, Modifier.align(Alignment.BottomStart).padding(horizontal = 11.dp, vertical = 8.dp), style = MaterialTheme.typography.titleSmall,
+            color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis,
+        )
+        // The mark that says there's more inside.
+        Icon(Icons.Rounded.Folder, null, Modifier.align(Alignment.TopEnd).padding(7.dp).size(16.dp), tint = Color.White.copy(alpha = 0.75f))
+    }
+}
+
+/** Just the picture, filling the card: an album cover, or a video in a square or poster row. */
+@Composable
+fun CoverCard(item: HomeItem.Video, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, onFocused: () -> Unit = {}) =
+    LiftCard(listOfNotNull(item.title, item.video.subtitle).joinToString(", "), selected, Color(0xFFFF2D55), onClick, modifier, 12.dp, onFocused = onFocused) {
+        Box(Modifier.matchParentSize().mesh(channelColor(item.title)))
+        AsyncImage(item.video.art, null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
     }
 
 /** Fills with a square cover too: the sharp picture sits on a soft copy of itself. */
@@ -177,10 +244,6 @@ fun BoxScope.Picture(art: String?) {
     AsyncImage(artModel(art), null, Modifier.matchParentSize().blur(30.dp), contentScale = ContentScale.Crop, alpha = 0.8f)
     AsyncImage(artModel(art), null, Modifier.matchParentSize(), contentScale = ContentScale.Fit)
 }
-
-@Composable
-private fun PlayMark(modifier: Modifier = Modifier) =
-    Box(modifier.size(34.dp).glass(CircleShape, 2f), Alignment.Center) { Icon(Icons.Rounded.PlayArrow, null, tint = Color.White) }
 
 @Composable
 fun ChannelCard(item: HomeItem.Channel, now: Long, selected: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier, onFocused: () -> Unit = {}) {
@@ -226,25 +289,25 @@ fun GameCard(item: HomeItem.Game, hideScores: Boolean, selected: Boolean, onClic
     val live = g.state == GameState.LIVE
     LiftCard(
         "${g.league.name}, ${g.title}, ${if (live && !hideScores) g.status else context.gameTime(g)}", selected,
-        accentOf(g.first?.color), onClick, modifier.aspectRatio(16f / 9f), 18.dp, onFocused = onFocused,
+        accentOf(g.first?.color), onClick, modifier, 12.dp, onFocused = onFocused,
     ) {
         GameArt(item, Modifier.matchParentSize())
         Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.4f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.8f))))
-        Badge(if (live) "LIVE" else g.league.name, live, Modifier.align(Alignment.TopStart).padding(10.dp))
+        Badge(if (live) "LIVE" else g.league.name, live, Modifier.align(Alignment.TopEnd).padding(7.dp))
         val a = g.first
         val b = g.second
         if (a != null && b != null) Row(
-            Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 12.dp).padding(top = 6.dp),
+            Modifier.align(Alignment.Center).fillMaxWidth().padding(horizontal = 12.dp).padding(bottom = 14.dp),
             Arrangement.SpaceEvenly, Alignment.CenterVertically,
         ) {
-            Crest(a, 54.dp)
+            Crest(a, 40.dp)
             Text(
                 if (hideScores || a.score == null || b.score == null) "v" else "${a.score} – ${b.score}",
-                style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 1,
+                style = MaterialTheme.typography.titleLarge, color = Color.White, maxLines = 1,
             )
-            Crest(b, 54.dp)
+            Crest(b, 40.dp)
         }
-        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 13.dp, vertical = 10.dp)) {
+        Column(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(horizontal = 11.dp, vertical = 8.dp)) {
             Text(g.title, style = MaterialTheme.typography.titleSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text(
                 if (live && !hideScores) "${g.league.name}  ·  ${g.status}" else context.gameTime(g),

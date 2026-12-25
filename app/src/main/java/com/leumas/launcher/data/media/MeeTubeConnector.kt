@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.browse.MediaBrowser
 import android.net.Uri
+import com.leumas.launcher.data.apps.seamless
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,7 +15,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.coroutines.resume
 
 /** A video or song offered by MeeTube. */
-data class MeeTubeItem(val videoId: String, val title: String, val subtitle: String?, val art: String?)
+data class MeeTubeItem(val videoId: String, val title: String, val subtitle: String?, val art: String?, val published: Long = 0)
 
 /**
  * MeeTube's shelves, read through the media library it offers to car screens and other media
@@ -22,6 +23,7 @@ data class MeeTubeItem(val videoId: String, val title: String, val subtitle: Str
  */
 class MeeTubeConnector(private val context: Context) {
     private val _items = MutableStateFlow<List<MeeTubeItem>>(emptyList())
+    /** What its Home page suggests, without anything already played. */
     val items: StateFlow<List<MeeTubeItem>> = _items
 
     fun packageFor(chosen: String): String? {
@@ -45,7 +47,7 @@ class MeeTubeConnector(private val context: Context) {
         .queryIntentServices(Intent("android.media.browse.MediaBrowserService").setPackage(pkg), 0)
         .firstOrNull { it.serviceInfo.exported }?.serviceInfo?.let { ComponentName(it.packageName, it.name) }
 
-    /** Recents, then the suggestions on its Home page. */
+    /** The suggestions on its Home page that haven't been played yet; what was played, if it suggests nothing. */
     private suspend fun read(service: ComponentName): List<MeeTubeItem> {
         var browser: MediaBrowser? = null
         try {
@@ -60,8 +62,11 @@ class MeeTubeConnector(private val context: Context) {
             if (!connected || b == null) return emptyList()
             val folders = children(b, b.root).filter { it.isBrowsable }
             val recents = folders.firstOrNull { it.mediaId == RECENTS }?.let { children(b, RECENTS) }.orEmpty()
-            val home = folders.firstOrNull()?.mediaId?.takeIf { recents.size < 12 }?.let { children(b, it) }.orEmpty()
-            return (recents + home).filter { it.isPlayable }.mapNotNull(::toItem).distinctBy { it.videoId }.take(20)
+            val home = folders.firstOrNull()?.mediaId?.let { children(b, it) }.orEmpty()
+            val played = recents.mapNotNull(::toItem).distinctBy { it.videoId }
+            val known = played.map { it.videoId }.toSet()
+            return home.filter { it.isPlayable }.mapNotNull(::toItem).distinctBy { it.videoId }.filter { it.videoId !in known }
+                .ifEmpty { played }.take(20)
         } finally {
             browser?.disconnect()
         }
@@ -89,7 +94,7 @@ class MeeTubeConnector(private val context: Context) {
     fun openSearch(pkg: String, words: String): Boolean = view(pkg, "https://www.youtube.com/results?search_query=" + Uri.encode(words))
 
     private fun view(pkg: String, link: String): Boolean = runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(link)).setPackage(pkg).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), context.seamless())
     }.isSuccess
 
     /** One of the entries on MeeTube's own icon menu. */
@@ -99,6 +104,7 @@ class MeeTubeConnector(private val context: Context) {
                 .setClassName(pkg, "com.liskovsoft.smartyoutubetv2.tv.ui.main.SplashActivity")
                 .putExtra("target", shortcut.target)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            context.seamless(),
         )
     }.isSuccess
 

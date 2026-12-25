@@ -90,10 +90,10 @@ class AppRepository(private val context: Context, private val dao: AppDao, priva
         val component = installedState.value?.firstOrNull { it.packageName == packageName }?.component
         val opened = runCatching {
             if (component != null) {
-                launcherApps.startMainActivity(component, Process.myUserHandle(), null, null)
+                launcherApps.startMainActivity(component, Process.myUserHandle(), null, context.seamless(still = packageName.startsWith("com.nuvio.")))
             } else {
                 context.startActivity(
-                    context.packageManager.getLaunchIntentForPackage(packageName)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    context.packageManager.getLaunchIntentForPackage(packageName)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), context.seamless(still = packageName.startsWith("com.nuvio.")),
                 )
             }
         }.isSuccess
@@ -120,6 +120,8 @@ class AppRepository(private val context: Context, private val dao: AppDao, priva
     }
 
     suspend fun setCategory(packageName: String, category: Category) = dao.setCategory(packageName, category.name)
+    suspend fun rename(packageName: String, name: String) = dao.rename(packageName, name.trim().ifBlank { null })
+    suspend fun setFavourite(packageName: String, on: Boolean) = dao.setFavourite(packageName, on)
     suspend fun keepOrBin(packageName: String, bin: Boolean) = dao.triage(packageName, bin)
     suspend fun restore(before: AppEntity) =
         dao.restoreSort(before.packageName, before.hidden, before.triaged, before.category, before.categorised)

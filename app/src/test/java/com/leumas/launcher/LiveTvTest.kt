@@ -6,7 +6,7 @@ import com.leumas.launcher.data.live.GameState
 import com.leumas.launcher.data.live.LEAGUES
 import com.leumas.launcher.data.live.M3uParser
 import com.leumas.launcher.data.live.NuvioBackup
-import com.leumas.launcher.data.live.NuvioLinks
+import com.leumas.launcher.data.live.LinkPatterns
 import com.leumas.launcher.data.live.Scoreboard
 import com.leumas.launcher.data.live.SportsRepository
 import com.leumas.launcher.data.live.SportsRepository.Companion.toFixture
@@ -46,8 +46,8 @@ class LiveTvTest {
         assertEquals("p1|a.uk|One", keys.next("p1", "a.uk", "One"))
         assertEquals("p1|a.uk|One#2", keys.next("p1", "a.uk", "One"))
         assertEquals("p1||Two", keys.next("p1", null, "Two"))
-        assertEquals("nuvio://livetv/channel?key=p1%7Ca.uk%7COne%232", NuvioLinks.channel("com.nuvio.livetv.mobile", "p1|a.uk|One#2"))
-        assertEquals("nuvio://livetv/sports?event=espn%3Asoccer%2Feng.1%3A7", NuvioLinks.game("com.nuvio.livetv.mobile", "espn:soccer/eng.1:7"))
+        assertEquals("nuvio://livetv/channel?key=p1%7Ca.uk%7COne%232", (LinkPatterns.known("com.nuvio.livetv.mobile").channel + android.net.Uri.encode("p1|a.uk|One#2")))
+        assertEquals("nuvio://livetv/sports?event=espn%3Asoccer%2Feng.1%3A7", (LinkPatterns.known("com.nuvio.livetv.mobile").game + android.net.Uri.encode("espn:soccer/eng.1:7")))
     }
 
     @Test fun `backup file gives playlists, favourites and private groups`() {

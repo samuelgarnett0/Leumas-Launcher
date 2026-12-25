@@ -1,6 +1,7 @@
 package com.leumas.launcher.data.db
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Insert
@@ -27,6 +28,10 @@ interface AppDao {
 
     @Query("UPDATE apps SET hidden = :hidden, triaged = 1 WHERE packageName = :pkg")
     suspend fun triage(pkg: String, hidden: Boolean)
+
+    @Query("UPDATE apps SET customName = :name WHERE packageName = :pkg") suspend fun rename(pkg: String, name: String?)
+
+    @Query("UPDATE apps SET favourite = :on WHERE packageName = :pkg") suspend fun setFavourite(pkg: String, on: Boolean)
 
     /** Puts an app back exactly as it was before a swipe. */
     @Query("UPDATE apps SET hidden = :hidden, triaged = :triaged, category = :category, categorised = :categorised WHERE packageName = :pkg")
@@ -123,7 +128,8 @@ interface WatchingDao {
         AppEntity::class, ArtworkEntity::class, TvSourceEntity::class,
         ChannelEntity::class, ProgrammeEntity::class, WatchingEntity::class,
     ],
-    version = 1,
+    version = 2,
+    autoMigrations = [AutoMigration(from = 1, to = 2)], // 2: favourite and renamed apps
 )
 abstract class LauncherDatabase : RoomDatabase() {
     abstract fun apps(): AppDao

@@ -1,0 +1,77 @@
+package com.leumas.launcher.data.settings
+
+import com.leumas.launcher.data.db.Category
+import com.leumas.launcher.data.media.CatalogueLink
+import kotlinx.serialization.Serializable
+
+enum class CardShape(val label: String, val width: Int, val height: Int) {
+    POSTER("Posters", 126, 186), WIDE("Wide", 206, 116), SQUARE("Square", 150, 150)
+}
+
+/** Medium is the size of Nuvio's own cards: about two and a half rows of posters on the cover screen. */
+enum class RowSize(val label: String, val scale: Float) { SMALL("Small", 0.82f), MEDIUM("Medium", 1f), LARGE("Large", 1.25f) }
+
+/** What a carousel holds. All but the last two are on the home screen from the start, in this order. */
+enum class RowKind(val label: String, val shape: CardShape, val category: Category? = null) {
+    FAVOURITES("Favourites", CardShape.POSTER),
+    CONTINUE("Continue", CardShape.WIDE),
+    MEDIA("Media", CardShape.WIDE, Category.MEDIA),
+    GAMING("Gaming", CardShape.POSTER, Category.GAMING),
+    SPORT("Sport", CardShape.WIDE),
+    TV("On Now", CardShape.WIDE),
+    NEW_RELEASES("New on Nuvio", CardShape.POSTER),
+    VIDEOS("MeeTube", CardShape.WIDE),
+    MUSIC("MeeTube Music", CardShape.SQUARE),
+    DAILY("Daily", CardShape.POSTER, Category.DAILY),
+    TOOLS("Tools", CardShape.POSTER, Category.TOOLS),
+    TOP_SHOWS("Top Shows", CardShape.POSTER),
+    TOP_FILMS("Top Movies", CardShape.POSTER),
+    /** Apps picked by hand. */
+    APPS("My apps", CardShape.POSTER),
+    WIDGETS("Widgets", CardShape.WIDE);
+
+    /** Can be added as often as you like, and deleted. */
+    val custom get() = this == APPS || this == WIDGETS
+    /** Holds apps, and so can hold folders. */
+    val isApps get() = category != null || this == FAVOURITES || this == APPS
+}
+
+/** A widget on the home screen: Android's number for it, and its size in dp. */
+@Serializable data class WidgetSpot(val id: Int, val width: Int, val height: Int)
+
+/** One carousel and how it looks. */
+@Serializable
+data class HomeRow(
+    val kind: RowKind, val id: String = kind.name, val name: String = "", val hidden: Boolean = false,
+    val shape: CardShape = kind.shape, val size: RowSize = RowSize.MEDIUM,
+    val apps: List<String> = emptyList(), val widgets: List<WidgetSpot> = emptyList(),
+) {
+    val title get() = name.ifBlank { kind.label }
+
+    companion object {
+        val START = RowKind.entries.filterNot { it.custom }.map { HomeRow(it) }
+
+        /** Saved rows, plus any kind that came with a later version. */
+        fun complete(saved: List<HomeRow>): List<HomeRow> =
+            (saved + START.filter { row -> saved.none { it.kind == row.kind } }).distinctBy { it.id }
+    }
+}
+
+fun List<HomeRow>.edit(id: String, change: (HomeRow) -> HomeRow) = map { if (it.id == id) change(it) else it }
+
+fun List<HomeRow>.move(id: String, by: Int): List<HomeRow> {
+    val at = indexOfFirst { it.id == id }
+    if (at < 0 || at + by !in indices) return this
+    return toMutableList().apply { add(at + by, removeAt(at)) }
+}
+
+/** A card that opens into more: apps, and lists of films and series. */
+@Serializable
+data class Folder(
+    val id: String, val name: String,
+    /** The carousel it's in. */
+    val row: String,
+    val apps: List<String> = emptyList(), val lists: List<CatalogueLink> = emptyList(),
+    /** The app whose artwork is on the card; blank for a collage of what's inside. */
+    val cover: String = "",
+)

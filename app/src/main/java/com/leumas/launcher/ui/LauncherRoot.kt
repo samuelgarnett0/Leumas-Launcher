@@ -35,15 +35,17 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.leumas.launcher.ui.art.ArtPickerSheet
-import com.leumas.launcher.ui.components.AmbientBackground
 import com.leumas.launcher.ui.components.GlassSheet
 import com.leumas.launcher.ui.components.LocalHaze
 import com.leumas.launcher.ui.components.accentOf
 import com.leumas.launcher.ui.components.channelColor
 import com.leumas.launcher.ui.components.frosted
 import com.leumas.launcher.ui.drawer.DrawerScreen
+import com.leumas.launcher.ui.folder.FolderEditScreen
+import com.leumas.launcher.ui.folder.FolderScreen
 import com.leumas.launcher.ui.home.HomeScreen
 import com.leumas.launcher.ui.live.LiveBrowserScreen
+import com.leumas.launcher.ui.settings.RowScreen
 import com.leumas.launcher.ui.settings.SettingsScreen
 import com.leumas.launcher.ui.sorter.SorterScreen
 import com.leumas.launcher.ui.theme.Periwinkle
@@ -57,7 +59,8 @@ val HomeItem?.accent: Color
         is HomeItem.Channel -> channelColor(title)
         is HomeItem.Game -> accentOf(game.first?.color)
         is HomeItem.Video -> Color(0xFFFF2D55)
-        is HomeItem.Watching, null -> Periwinkle
+        is HomeItem.Release -> channelColor(title)
+        is HomeItem.Watching, is HomeItem.Widget, is HomeItem.Folder, null -> Periwinkle
     }
 
 @Composable
@@ -82,16 +85,26 @@ fun LauncherRoot(vm: LauncherViewModel, posture: Posture, system: SystemHooks) {
                     .then(if (covered) Modifier.clearAndSetSemantics { } else Modifier)
                     .focusProperties { onEnter = { if (covered) cancelFocusChange() } }.focusGroup(),
             ) {
-                AmbientBackground(state.selected.accent)
                 HomeScreen(state, posture, vm, vm.goHome, active = overlay == Overlay.None)
             }
 
-            FullOverlay(overlay == Overlay.Drawer) { DrawerScreen(state, posture, vm) }
+            // It keeps what it was opened with while it fades away.
+            val drawer = remember { arrayOf(Overlay.Drawer()) }
+            (overlay as? Overlay.Drawer)?.let { drawer[0] = it }
+            FullOverlay(overlay is Overlay.Drawer) { DrawerScreen(state, posture, vm, drawer[0]) }
             FullOverlay(overlay == Overlay.LiveTv) {
                 val live by vm.liveBrowser.collectAsStateWithLifecycle()
                 LiveBrowserScreen(live, state, posture, vm)
             }
             FullOverlay(overlay == Overlay.Sorter, takesFocus = false) { SorterScreen(state, posture, vm) }
+            val row = remember { arrayOf("") }
+            (overlay as? Overlay.Row)?.let { row[0] = it.id }
+            val folder = remember { arrayOf("") }
+            (overlay as? Overlay.Folder)?.let { folder[0] = it.id }
+            (overlay as? Overlay.FolderEdit)?.let { folder[0] = it.id }
+            FullOverlay(overlay is Overlay.Folder) { FolderScreen(folder[0], state, posture, vm) }
+            FullOverlay(overlay is Overlay.FolderEdit) { FolderEditScreen(folder[0], state, posture, vm) }
+            FullOverlay(overlay is Overlay.Row) { RowScreen(row[0], state, posture, system, vm) }
             FullOverlay(overlay == Overlay.Settings) {
                 val live by vm.liveBrowser.collectAsStateWithLifecycle()
                 SettingsScreen(state, live, posture, system, vm)
@@ -104,7 +117,7 @@ fun LauncherRoot(vm: LauncherViewModel, posture: Posture, system: SystemHooks) {
                 (picker ?: shown[0])?.let { FocusHere { ArtPickerSheet(it, state, posture, vm) } }
             }
 
-            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = if (posture.unfolded) 20.dp else 92.dp)) { data ->
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 92.dp)) { data ->
                 Text(
                     data.visuals.message, Modifier.padding(horizontal = 20.dp).frosted(CircleShape).padding(horizontal = 20.dp, vertical = 12.dp),
                     style = MaterialTheme.typography.bodyMedium,

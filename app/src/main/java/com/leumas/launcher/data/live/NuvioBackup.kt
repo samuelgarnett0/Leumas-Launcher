@@ -18,6 +18,9 @@ data class NuvioBackup(
     val privateGroups: Set<String>,
     /** Sources of a kind the launcher can't read (Stalker portals, add-on lists). */
     val skipped: Int,
+    /** Teams and competitions followed in its Sports hub. */
+    val teams: List<Team> = emptyList(),
+    val leagues: Set<String> = emptySet(),
 ) {
     companion object {
         private val json = Json { isLenient = true; ignoreUnknownKeys = true }
@@ -64,7 +67,22 @@ data class NuvioBackup(
                     synced = true,
                 )
             }
+            // What each profile follows in Sports ("sports_mine", "sports_mine_p2"…).
+            val follows = data.keys.filter { it.matches(Regex("sports_mine(_p\\d+)?")) }.sorted().mapNotNull { key ->
+                (value(key) as? JsonPrimitive)?.contentOrNull?.let { runCatching { json.parseToJsonElement(it) as? JsonObject }.getOrNull() }
+            }
+            fun JsonObject.array(key: String) = (this[key] as? JsonArray).orEmpty()
+            val teams = follows.flatMap { it.array("teams") }.mapNotNull { it as? JsonObject }.mapNotNull { t ->
+                val league = t.text("l").takeIf { '/' in it && !it.startsWith("guide/") } ?: return@mapNotNull null
+                Team(
+                    league, t.text("id").ifBlank { return@mapNotNull null }, t.text("n"), t.text("a"),
+                    t.text("c").toLongOrNull()?.let { (it and 0xFFFFFF or 0xFF000000).toInt() }, t.text("logo").ifBlank { null },
+                )
+            }.distinctBy { it.key }
+            val leagues = follows.flatMap { it.array("pins") + it.array("leagues") }.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.toSet()
             return NuvioBackup(
+                teams = teams,
+                leagues = leagues,
                 sources = sources,
                 favourites = strings("favorites").map(::baseKey).distinct(),
                 recents = strings("recent").map(::baseKey).distinct(),

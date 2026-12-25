@@ -42,6 +42,31 @@ class LiveServicesTest {
         assertTrue(c.sports.games.value.isNotEmpty())
     }
 
+    @Test fun `teams, releases, folders and channels answer`() = runBlocking {
+        val arsenal = c.sports.teams("soccer/eng.1").first { it.name == "Arsenal" }
+        val knicks = c.sports.teams("basketball/nba").first { it.name.contains("Knicks") }
+        val england = c.sports.teams("rugby/180659").first { it.name == "England" }
+        c.sports.refresh(emptySet(), listOf(arsenal, knicks, england))
+        c.sports.games.value.forEach { println("${it.title} | ${it.league.name} | ${java.time.Instant.ofEpochMilli(it.start)} | ${it.nuvioId} | ${it.first?.color} ${it.second?.color}") }
+        assertTrue(listOf(arsenal, knicks).all { t -> c.sports.games.value.any { it.has(setOf(t.key)) } })
+
+        c.releases.refresh(true, listOf("Dune: Part Two"))
+        val shelves = c.releases.shelves.value
+        println("new: " + shelves.fresh.take(8).joinToString { "${it.name} (${it.released?.take(10)}, ${it.years})" })
+        println("shows: " + shelves.shows.take(5).joinToString { it.name } + " films: " + shelves.films.take(5).joinToString { it.name })
+        assertTrue(shelves.fresh.size > 10 && shelves.shows.size > 10 && shelves.films.size > 10)
+
+        val comedies = com.leumas.launcher.data.media.CataloguesRepository.BUILT_IN.first { it.name == "Comedy series" }
+        println("comedies: " + c.catalogues.titles(comedies)?.take(5)?.joinToString { it.name })
+        println("add-on: " + c.catalogues.addon("https://v3-cinemeta.strem.io/manifest.json")?.joinToString { it.name })
+        assertTrue(!c.catalogues.titles(comedies).isNullOrEmpty())
+
+        val channel = c.uploads.find("@GoogleDevelopers")!!
+        c.uploads.refresh(listOf(channel))
+        println("$channel: " + c.uploads.videos.value.take(3).joinToString { it.title })
+        assertTrue(c.uploads.videos.value.isNotEmpty())
+    }
+
     @Test fun `artwork is found for games and everyday apps`() = runBlocking {
         val apps = listOf(
             Triple("Stardew Valley", "com.chucklefish.stardewvalley", Category.GAMING), Triple("WhatsApp", "com.whatsapp", Category.DAILY),

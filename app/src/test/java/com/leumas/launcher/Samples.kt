@@ -11,7 +11,12 @@ import com.leumas.launcher.data.live.Fixture
 import com.leumas.launcher.data.live.GameState
 import com.leumas.launcher.data.live.LEAGUES
 import com.leumas.launcher.data.live.TeamSide
+import com.leumas.launcher.data.live.Team
 import com.leumas.launcher.data.media.MeeTubeItem
+import com.leumas.launcher.data.media.Title
+import com.leumas.launcher.data.settings.Folder
+import com.leumas.launcher.data.settings.LauncherSettings
+import com.leumas.launcher.ui.home.heroMix
 import com.leumas.launcher.ui.HomeItem
 import com.leumas.launcher.ui.HomeState
 
@@ -22,7 +27,7 @@ object Samples {
 
     fun app(name: String, category: Category, accent: Long, opened: Long = 0, sorted: Boolean = false, hidden: Boolean = false, art: String? = null) = HomeItem.App(
         InstalledApp("test." + name.lowercase().replace(" ", ""), ComponentName("test", name), name, false, category),
-        AppEntity("test." + name.lowercase().replace(" ", ""), category.name, accent = accent.toInt(), lastOpened = opened, triaged = sorted || hidden, categorised = sorted, hidden = hidden),
+        AppEntity("test." + name.lowercase().replace(" ", ""), category.name, accent = accent.toInt(), lastOpened = opened, triaged = sorted || hidden, categorised = sorted, hidden = hidden, launchCount = if (opened > 0) 5 else 0),
         grid = art, gridHasTitle = art != null,
     )
 
@@ -37,7 +42,7 @@ object Samples {
         app("Calculator", Category.TOOLS, 0xFF9E9E9E, 0, sorted, art = art(7)),
     )
 
-    private fun side(name: String, short: String, colour: Long, score: String?) = TeamSide(name, short, null, colour.toInt(), score)
+    private fun side(name: String, short: String, colour: Long, score: String?) = TeamSide(name, short, null, colour.toInt(), score, id = short)
 
     fun home(apps: List<HomeItem.App> = apps(sorted = true)) = HomeState(
         ready = true, apps = apps, recents = apps.filter { it.saved.lastOpened > 0 }, selected = apps.first(), now = NOW,
@@ -55,5 +60,13 @@ object Samples {
             HomeItem.Game(Fixture("2", LEAGUES[0], "Rovers v United", "The Vale", NOW + 300 * MIN, GameState.UPCOMING, "", side("Rovers", "ROV", 0xFF0F766E, null), side("United", "UTD", 0xFFF59E0B, null))),
         ),
         videos = listOf("Building a tiny house", "Live at the lake").mapIndexed { i, t -> HomeItem.Video(MeeTubeItem("abcdefghij$i", t, "A channel", null)) },
-    )
+        releases = listOf("Night Ferry", "The Glass Orchard", "Paper Moons", "Low Tide", "Signal Hill").mapIndexed { i, t ->
+            HomeItem.Release(Title("tt$i", if (i % 2 == 0) "series" else "movie", t, poster = "none:$i", releaseInfo = "2026–", released = "2026-12-1${i}T00:00:00.000Z", imdbRating = "7.$i", genres = listOf("Drama", "Mystery"), runtime = "48m"))
+        },
+        music = listOf("Slow Tide", "Neon Rain", "Harbour Lights", "Copper Sky").map { HomeItem.Video(MeeTubeItem(it.padEnd(11, '_'), it, "An artist", null), music = true) },
+        settings = LauncherSettings(
+            teams = listOf(Team("soccer/eng.1", "ROV", "Rovers")),
+            folders = listOf(Folder("f1", "Streaming", "MEDIA", apps = listOf("test.nuvio", "test.meetube")), Folder("f2", "Money", "DAILY", apps = listOf("test.banking"))),
+        ),
+    ).let { it.copy(topShows = it.releases.reversed()) }.let { it.copy(hero = heroMix(it)) }
 }

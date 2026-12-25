@@ -4,12 +4,16 @@ import android.content.Context
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.leumas.launcher.data.live.Team
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.Json
 
 private val Context.store by preferencesDataStore("settings")
 
@@ -27,9 +31,27 @@ data class LauncherSettings(
     val leagues: Set<String> = setOf("soccer/eng.1", "soccer/uefa.champions", "racing/f1", "mma/ufc"),
     val hideScores: Boolean = false,
     /** Open an app on the first tap on the big screen too, instead of showing it in the hero first. */
-    val oneTapLaunch: Boolean = false,
     val welcomed: Boolean = false,
+    /** The link patterns read from the installed Nuvio, after the version they belong to. */
+    val nuvioLinks: String = "",
+    val teams: List<Team> = emptyList(),
+    val follows: List<Follow> = emptyList(),
+    /** Every carousel, in the order they're shown. */
+    val rows: List<HomeRow> = HomeRow.START,
+    val folders: List<Folder> = emptyList(),
+    val hero: Set<HeroSource> = HeroSource.entries.toSet(),
+    /** Seconds each thing stays in the hero; 0 keeps it still. */
+    val heroSeconds: Int = 8,
 )
+
+/** A YouTube channel whose new videos are shown. */
+@Serializable data class Follow(val id: String, val name: String)
+
+/** What the hero cycles through. */
+enum class HeroSource(val label: String) {
+    FAVOURITES("Favourite apps"), RECENT("Recently opened"), CONTINUE("Continue watching"),
+    TEAMS("My teams' matches"), RELEASES("New on Nuvio"), VIDEOS("New on MeeTube"), MUSIC("MeeTube Music"),
+}
 
 class SettingsStore(private val context: Context) {
     private object K {
@@ -39,14 +61,24 @@ class SettingsStore(private val context: Context) {
         val nuvio = stringPreferencesKey("nuvio_package")
         val meetube = stringPreferencesKey("meetube_package")
         val backup = stringPreferencesKey("nuvio_backup_uri")
-        val stamp = androidx.datastore.preferences.core.intPreferencesKey("nuvio_backup_stamp")
+        val stamp = intPreferencesKey("nuvio_backup_stamp")
         val leagues = stringSetPreferencesKey("leagues")
         val hideScores = booleanPreferencesKey("hide_scores")
-        val oneTap = booleanPreferencesKey("one_tap")
         val welcomed = booleanPreferencesKey("welcomed")
+        val links = stringPreferencesKey("nuvio_links")
+        val teams = stringPreferencesKey("teams")
+        val follows = stringPreferencesKey("follows")
+        val rows = stringPreferencesKey("rows")
+        val folders = stringPreferencesKey("folders")
+        val hero = stringSetPreferencesKey("hero")
+        val heroSeconds = intPreferencesKey("hero_seconds")
     }
 
     val settings: Flow<LauncherSettings> = context.store.data.map(::read)
+
+    private val json = Json { ignoreUnknownKeys = true }
+    private inline fun <reified T> list(text: String?): List<T> =
+        text?.let { runCatching { json.decodeFromString<List<T>>(it) }.getOrNull() }.orEmpty()
 
     suspend fun current(): LauncherSettings = settings.first()
 
@@ -62,8 +94,14 @@ class SettingsStore(private val context: Context) {
             nuvioBackupStamp = p[K.stamp] ?: d.nuvioBackupStamp,
             leagues = p[K.leagues] ?: d.leagues,
             hideScores = p[K.hideScores] ?: d.hideScores,
-            oneTapLaunch = p[K.oneTap] ?: d.oneTapLaunch,
             welcomed = p[K.welcomed] ?: d.welcomed,
+            nuvioLinks = p[K.links] ?: d.nuvioLinks,
+            teams = list(p[K.teams]),
+            follows = list(p[K.follows]),
+            rows = HomeRow.complete(list(p[K.rows])),
+            folders = list(p[K.folders]),
+            hero = p[K.hero]?.mapNotNull { name -> HeroSource.entries.firstOrNull { it.name == name } }?.toSet() ?: d.hero,
+            heroSeconds = p[K.heroSeconds] ?: d.heroSeconds,
         )
     }
 
@@ -79,8 +117,14 @@ class SettingsStore(private val context: Context) {
             p[K.stamp] = s.nuvioBackupStamp
             p[K.leagues] = s.leagues
             p[K.hideScores] = s.hideScores
-            p[K.oneTap] = s.oneTapLaunch
             p[K.welcomed] = s.welcomed
+            p[K.links] = s.nuvioLinks
+            p[K.teams] = json.encodeToString(s.teams)
+            p[K.follows] = json.encodeToString(s.follows)
+            p[K.rows] = json.encodeToString(s.rows)
+            p[K.folders] = json.encodeToString(s.folders)
+            p[K.hero] = s.hero.map { it.name }.toSet()
+            p[K.heroSeconds] = s.heroSeconds
         }
     }
 }
