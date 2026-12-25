@@ -23,7 +23,7 @@ Then open **Settings › Make it my home screen**.
 
 ## Set it up
 
-1. **Artwork.** Covers are found without a key. For far better ones, make a free API key at [steamgriddb.com](https://www.steamgriddb.com/profile/preferences/api) and paste it in Settings. Hold any app to change its poster, banner or logo: browse results, paste a link or use a photo. Your choices are never replaced.
+1. **Artwork.** Covers are found without a key, over the first several minutes, because the free services limit how fast they can be asked. For far better ones, make a free API key at [steamgriddb.com](https://www.steamgriddb.com/profile/preferences/api) and paste it in Settings. Hold any app to change its poster, banner or logo: browse results, paste a link or use a photo. Your choices are never replaced.
 2. **Sort your apps.** Tap the swipe icon. First left to bin or right to keep, then left or right between two categories. Swipe up for neither, and the app comes back with the other two. Binning only hides an app; nothing is uninstalled unless you ask, and Android checks with you first. Undo goes back as far as you like.
 3. **Live TV from Nuvio + IPTV.** In Nuvio, export the Live TV backup to a file, then choose that file in Settings › Live TV. Playlists, guide, favourites, recent channels and hidden groups come across. Export over the same file later and the launcher picks up the changes. A playlist link works too.
 4. **Sport.** Pick your competitions in Settings. Scores can be hidden.
@@ -53,6 +53,6 @@ In order: SteamGridDB, Steam's library art (games), Wikidata and Wikimedia Commo
 | `data/media` | MeeTube, and Continue watching |
 | `data/db`, `data/settings` | What's remembered |
 
-`./gradlew testDebugUnitTest` runs the tests, which open every screen at both Fold sizes and save pictures to `app/build/screens`.
+`./gradlew testDebugUnitTest` runs the tests, which open every screen at both Fold sizes and save pictures to `app/build/screens`. `LIVE=1 ./gradlew testDebugUnitTest --tests '*LiveServicesTest*'` checks the real sport and artwork services.
 
 The typeface is [Outfit](https://github.com/Outfitio/Outfit-Fonts), under the SIL Open Font Licence. Artwork belongs to its owners.

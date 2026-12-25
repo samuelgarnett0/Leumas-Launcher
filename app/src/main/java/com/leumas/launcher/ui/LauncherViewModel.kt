@@ -158,6 +158,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             var minutes = 0
             while (isActive) {
                 clock.value = System.currentTimeMillis()
+                c.art.resolveMissing(installed.first()) // picks up any that were offline or told to wait
                 delay(60_000 - System.currentTimeMillis() % 60_000)
                 minutes++
                 val soon = c.sports.games.value.any {

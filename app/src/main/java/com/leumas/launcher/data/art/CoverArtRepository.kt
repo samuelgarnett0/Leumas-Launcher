@@ -83,12 +83,16 @@ class CoverArtRepository(
     private val folder = File(context.filesDir, "art").apply { mkdirs() }
     private val gate = Semaphore(3)
     private val busy = Collections.synchronizedSet(HashSet<String>())
+    /** Apple allows about 20 searches a minute; Wikimedia asks for a gentle pace. */
+    private val paces = mapOf(Source.APP_STORE to Pace(3_200), Source.WIKIMEDIA to Pace(600), Source.STEAM to Pace(400))
+    /** Lookups that couldn't finish, and when to try them again. */
+    private val retryAt = java.util.concurrent.ConcurrentHashMap<String, Long>()
     private val country get() = Locale.getDefault().country.ifBlank { "GB" }.lowercase()
 
     /** Looks up artwork for apps that have none yet, a few at a time. Safe to call often. */
     fun resolveMissing(apps: List<Pair<InstalledApp, AppEntity>>) {
         val now = System.currentTimeMillis()
-        apps.filter { (_, saved) -> now - saved.artCheckedAt > RECHECK_MS }.forEach { (app, saved) ->
+        apps.filter { (app, saved) -> now - saved.artCheckedAt > RECHECK_MS && now >= (retryAt[app.packageName] ?: 0) }.forEach { (app, saved) ->
             if (!busy.add(app.packageName)) return@forEach
             scope.launch(Dispatchers.IO) {
                 try {
@@ -121,12 +125,13 @@ class CoverArtRepository(
             val found = search.ask(source)
             for (slot in wanted) {
                 // The best few, in case the first link is dead.
-                val stored = found.filter { it.slot == slot }.take(3).any { store(app.packageName, it, pinned = false) }
+                val stored = found.filter { it.slot == slot }.take(3).any { store(app.packageName, it, pinned = false) { search.failed = true } }
                 if (stored) left = left - slot
             }
         }
-        // Offline or a server fault: leave it unchecked, so it's tried again next time.
-        if (!search.failed) appDao.setArtChecked(app.packageName, System.currentTimeMillis())
+        // Offline, a server fault or a busy service: leave it unchecked, so it's tried again soon.
+        if (search.failed && (left.isNotEmpty() || upgradable.isNotEmpty())) retryAt[app.packageName] = System.currentTimeMillis() + RETRY_MS
+        else appDao.setArtChecked(app.packageName, System.currentTimeMillis())
     }
 
     /** Choices for the picker. [query] is what the user typed, or the app's own name. */
@@ -160,10 +165,14 @@ class CoverArtRepository(
             File(it.localPath).delete()
         }
         appDao.setAccent(packageName, iconAccent(packageName))
+        retryAt.remove(packageName)
         appDao.setArtChecked(packageName, 0)
     }
 
-    suspend fun recheckAll() = appDao.recheckAllArt()
+    suspend fun recheckAll() {
+        retryAt.clear()
+        appDao.recheckAllArt()
+    }
 
     /** True when SteamGridDB accepts this key. */
     suspend fun testKey(key: String): Boolean = withContext(Dispatchers.IO) {
@@ -176,13 +185,15 @@ class CoverArtRepository(
 
     // ---- storing
 
-    private suspend fun store(packageName: String, art: ArtCandidate, pinned: Boolean): Boolean {
+    private suspend fun store(packageName: String, art: ArtCandidate, pinned: Boolean, onTrouble: () -> Unit = {}): Boolean {
         val bytes = try {
             http.newCall(Request.Builder().url(art.url).build()).execute().use { reply ->
+                if (reply.code == 429 || reply.code >= 500) onTrouble()
                 if (!reply.isSuccessful || reply.body.contentLength() > MAX_BYTES) null
                 else reply.body.source().let { s -> if (s.request(MAX_BYTES + 1)) null else s.readByteArray() }
             }
         } catch (e: IOException) {
+            onTrouble()
             null
         } catch (e: IllegalArgumentException) { // not a link at all
             null
@@ -239,6 +250,7 @@ class CoverArtRepository(
         }
 
         suspend fun ask(source: Source): List<ArtCandidate> = try {
+            paces[source]?.await()
             when (source) {
                 Source.STEAM_GRID_DB -> steamGridDb()
                 Source.STEAM -> steam()
@@ -250,7 +262,10 @@ class CoverArtRepository(
             throw e
         } catch (e: HttpException) {
             Log.w(TAG, "$source answered ${e.code()} for $packageName")
-            if (e.code() == 429 || e.code() >= 500) failed = true
+            // Apple and Wikimedia say "too many requests" with a 403 as well as a 429.
+            val busy = e.code() == 429 || (e.code() == 403 && source in paces)
+            if (busy) paces[source]?.tooMany()
+            if (busy || e.code() >= 500) failed = true
             emptyList()
         } catch (e: IOException) {
             failed = true
@@ -387,6 +402,7 @@ class CoverArtRepository(
     private companion object {
         const val TAG = "CoverArt"
         const val SGDB = "SteamGridDB"
+        const val RETRY_MS = 11L * 60_000
         const val RECHECK_MS = 14L * 24 * 3_600_000
         const val MAX_BYTES = 25L * 1024 * 1024
         const val LOGO = "P154"
