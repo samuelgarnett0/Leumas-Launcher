@@ -16,8 +16,8 @@ android {
         applicationId = "com.leumas.launcher"
         minSdk = 31
         targetSdk = 36
-        versionCode = 7
-        versionName = "2.3.0"
+        versionCode = 8
+        versionName = "2.3.1"
     }
 
     buildTypes {
@@ -41,6 +41,7 @@ android {
         unitTests.all {
             it.maxHeapSize = "2g"
             it.maxParallelForks = 2
+            it.testLogging.exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL // so a failure on GitHub says where
             it.systemProperty("robolectric.pixelCopyRenderMode", "hardware") // so pictures of the screens include blur
         }
     }

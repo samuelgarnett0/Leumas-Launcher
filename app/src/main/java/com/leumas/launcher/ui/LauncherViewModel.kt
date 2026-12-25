@@ -132,6 +132,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 gridHasTitle = grid?.source == "SteamGridDB" || grid?.source == "Steam",
                 // Banners made for the Play Store, and those drawn here, already show the brand.
                 logoOnBanner = logos[app.packageName] ?: (banner?.source != PlayStore.NAME && banner?.source != CoverArtRepository.MADE),
+                plainBanner = banner?.source == CoverArtRepository.PLAIN,
             )
         }
         // Most opened first; the rest stay in name order.

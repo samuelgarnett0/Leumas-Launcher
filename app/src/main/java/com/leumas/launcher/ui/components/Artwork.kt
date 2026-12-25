@@ -141,8 +141,8 @@ fun BannerArt(app: HomeItem.App, modifier: Modifier = Modifier) {
     Box(modifier.mesh(accentOf(app.saved.accent)), Alignment.Center) {
         AsyncImage(artModel(app.hero), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         if (app.logoOnBanner) {
-            // Darkest behind the logo, so it reads on any picture and the edges keep their colour.
-            Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Black.copy(alpha = 0.22f)))))
+            // Darkest behind the logo, so it reads on any picture and the edges keep their colour. A plain colour stays pure.
+            if (!app.plainBanner) Box(Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Black.copy(alpha = 0.22f)))))
             if (app.logo != null) AsyncImage(artModel(app.logo), app.title, Modifier.fillMaxWidth(0.66f).fillMaxHeight(0.5f), contentScale = ContentScale.Fit)
             else AsyncImage(AppIcon(app.packageName), app.title, Modifier.fillMaxHeight(0.46f).aspectRatio(1f).clip(RoundedCornerShape(14.dp)))
         }

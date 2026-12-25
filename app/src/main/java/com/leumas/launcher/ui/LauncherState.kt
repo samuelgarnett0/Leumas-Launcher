@@ -26,6 +26,8 @@ sealed interface HomeItem {
         val gridHasTitle: Boolean = false,
         /** Whether wide cards lay the logo over the banner; some banners have it in the picture. */
         val logoOnBanner: Boolean = true,
+        /** The banner is only a colour, and the logo is the design. */
+        val plainBanner: Boolean = false,
     ) : HomeItem {
         override val key get() = "app:${app.packageName}"
         override val title get() = saved.customName ?: app.label

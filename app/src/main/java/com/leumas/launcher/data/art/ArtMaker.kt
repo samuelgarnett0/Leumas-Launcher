@@ -86,6 +86,28 @@ object ArtMaker {
 
     enum class Style { GLOW, BOLD, PATTERN, LIGHT, NIGHT }
 
+    enum class Plain { FLAT, SHADED, GLOW, DEEP, NIGHT }
+
+    /** A banner of nothing but the brand's colour, for the logo to sit on. */
+    fun plain(color: Int, style: Plain): Bitmap {
+        val w = 1920f
+        val h = 1080f
+        val out = createBitmap(w.toInt(), h.toInt())
+        val c = Canvas(out)
+        val base = lively(color)
+        val deep = ColorUtils.blendARGB(base, Color.BLACK, 0.72f)
+        fun fill(shader: Shader) = c.drawRect(0f, 0f, w, h, paint.apply { this.shader = shader })
+        fun light(x: Float, y: Float, r: Float, color: Int, alpha: Int) = fill(RadialGradient(x, y, r, ColorUtils.setAlphaComponent(color, alpha), ColorUtils.setAlphaComponent(color, 0), Shader.TileMode.CLAMP))
+        when (style) {
+            Plain.FLAT -> c.drawColor(base)
+            Plain.SHADED -> fill(LinearGradient(0f, 0f, w, h, ColorUtils.blendARGB(base, Color.WHITE, 0.1f), ColorUtils.blendARGB(base, Color.BLACK, 0.4f), Shader.TileMode.CLAMP))
+            Plain.GLOW -> { c.drawColor(deep); light(w / 2, h / 2, w * 0.6f, base, 235) }
+            Plain.DEEP -> fill(LinearGradient(0f, 0f, 0f, h, ColorUtils.blendARGB(base, Color.BLACK, 0.45f), ColorUtils.blendARGB(base, Color.BLACK, 0.85f), Shader.TileMode.CLAMP))
+            Plain.NIGHT -> { c.drawColor(Color.rgb(8, 8, 12)); light(w * 0.1f, h, w * 0.8f, base, 170); light(w, 0f, w * 0.7f, shift(base, -45f), 130) }
+        }
+        return out
+    }
+
     fun draw(brand: Brand, slot: ArtSlot, style: Style): Bitmap {
         val (w, h) = if (slot == ArtSlot.HERO) 1920f to 1080f else 1000f to 1500f
         val out = createBitmap(w.toInt(), h.toInt())

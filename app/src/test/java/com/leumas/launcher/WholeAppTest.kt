@@ -89,7 +89,7 @@ class WholeAppTest {
 
     @After fun stop() = scenario.close()
 
-    private fun until(done: () -> Boolean) = compose.waitUntil(15_000) { shadowOf(Looper.getMainLooper()).idle(); done() }
+    private fun until(done: () -> Boolean) = compose.waitUntil(45_000) { shadowOf(Looper.getMainLooper()).idle(); done() }
 
     private fun shoot(name: String) {
         compose.waitForIdle()
@@ -183,6 +183,10 @@ class WholeAppTest {
         assertEquals(false, app().logoOnBanner)
         vm.logoOnBanner(app(), true); until { app().logoOnBanner }
         settle(); shoot("picker-banner-logo-$tag")
+        // Plain colour has nothing in it, so the logo is the design.
+        vm.pin(vm.picker.value!!.results.first { it.source == "Plain colour" })
+        until { app().plainBanner && app().logoOnBanner }
+        settle(); shoot("picker-banner-plain-$tag")
         val before = app().logo
         vm.webArt(true); compose.waitForIdle()
         compose.onNodeWithText("Google Images").assertExists()

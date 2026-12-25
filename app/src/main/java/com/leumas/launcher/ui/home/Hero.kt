@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -69,6 +70,8 @@ import com.leumas.launcher.ui.components.Crest
 import com.leumas.launcher.ui.components.GameArt
 import com.leumas.launcher.ui.components.HeroArt
 import com.leumas.launcher.ui.components.LogoPlate
+import com.leumas.launcher.ui.components.artModel
+import com.leumas.launcher.icons.AppIcon
 import com.leumas.launcher.ui.components.Picture
 import com.leumas.launcher.ui.components.ProgressLine
 import com.leumas.launcher.ui.components.mesh
@@ -207,6 +210,13 @@ private fun BoxScope.HeroText(item: HomeItem, state: HomeState, large: Boolean, 
             Crest(b, size)
         }
     }
+    // On a plain colour the logo is the picture, so it's large and in the middle.
+    val centred = item is HomeItem.App && item.plainBanner && item.logoOnBanner
+    if (item is HomeItem.App && centred) {
+        val box = Modifier.align(BiasAlignment(0f, -0.15f))
+        if (item.logo != null) AsyncImage(artModel(item.logo), item.title, box.fillMaxWidth(if (large) 0.44f else 0.7f).fillMaxHeight(0.3f), contentScale = ContentScale.Fit)
+        else AsyncImage(AppIcon(item.packageName), item.title, box.size(if (large) 150.dp else 130.dp).clip(RoundedCornerShape(34.dp)))
+    }
     val facts = facts(item, state)
     Column(
         Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 34.dp),
@@ -215,7 +225,9 @@ private fun BoxScope.HeroText(item: HomeItem, state: HomeState, large: Boolean, 
         val logo = (item as? HomeItem.Release)?.info?.logo
         val box = Modifier.widthIn(max = if (large) 340.dp else 270.dp).fillMaxWidth().height(if (large) 96.dp else 78.dp)
         when {
-            item is HomeItem.App && item.logo != null -> LogoPlate(item, box)
+            centred -> Unit
+            // A banner that already shows the brand gets the name in words, not a second logo.
+            item is HomeItem.App && item.logo != null && (item.hero == null || item.logoOnBanner) -> LogoPlate(item, box)
             logo != null -> AsyncImage(logo, item.title, box, contentScale = ContentScale.Fit)
             else -> Text(
                 if (item is HomeItem.Channel) item.now?.title ?: item.title else item.title, Modifier.widthIn(max = 620.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,

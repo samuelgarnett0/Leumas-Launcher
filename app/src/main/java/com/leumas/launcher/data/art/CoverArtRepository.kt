@@ -460,7 +460,8 @@ class CoverArtRepository(
             val color = logos.firstNotNullOfOrNull { it.color } ?: iconAccent(packageName) ?: Color.rgb(88, 96, 180)
             val brand = ArtMaker.Brand(symbol, icon, color)
             val face = ResourcesCompat.getFont(context, R.font.outfit)
-            return listOf(ArtSlot.GRID, ArtSlot.HERO).flatMap { slot -> ArtMaker.Style.entries.map { drawn(ArtMaker.draw(brand, slot, it), MADE, slot) } } +
+            return ArtMaker.Plain.entries.map { drawn(ArtMaker.plain(color, it), PLAIN, ArtSlot.HERO) } +
+                listOf(ArtSlot.GRID, ArtSlot.HERO).flatMap { slot -> ArtMaker.Style.entries.map { drawn(ArtMaker.draw(brand, slot, it), MADE, slot) } } +
                 drawn(ArtMaker.nameLogo(brand, label, face, withMark = false), MADE) + drawn(ArtMaker.nameLogo(brand, label, face, withMark = true), MADE)
         }
 
@@ -509,6 +510,8 @@ class CoverArtRepository(
         private const val SOURCES = 2
         private const val SGDB = "SteamGridDB"
         const val MADE = "Made for you"
+        /** Banners with only the brand's colour. */
+        const val PLAIN = "Plain colour"
         private const val RETRY_MS = 11L * 60_000
         private const val RECHECK_MS = 14L * 24 * 3_600_000
         private const val MAX_BYTES = 25L * 1024 * 1024

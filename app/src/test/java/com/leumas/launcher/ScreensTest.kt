@@ -38,6 +38,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
+import com.leumas.launcher.data.art.ArtMaker
 import com.leumas.launcher.data.settings.DockAction
 import androidx.compose.ui.test.assertCountEquals
 import com.leumas.launcher.data.settings.CardShape
@@ -219,6 +220,22 @@ class ScreensTest {
         compose.onAllNodes(hasContentDescription("BRAND")).assertCountEquals(0)
         assertTrue(compose.onAllNodes(hasContentDescription("Star Harbour")).fetchSemanticsNodes().isNotEmpty())
     }
+
+    private fun plainHero(name: String, unfolded: Boolean) {
+        val file = File.createTempFile("plain", ".png").also { f -> f.outputStream().use { ArtMaker.plain(0xFFD97757.toInt(), ArtMaker.Plain.FLAT).compress(Bitmap.CompressFormat.PNG, 100, it) } }
+        val home = Samples.home(Samples.apps(sorted = true).map { it.copy(hero = file.path, logo = logo(), plainBanner = true) })
+        val state = home.copy(settings = home.settings.copy(folders = emptyList(), rows = home.settings.rows.map { it.copy(shape = CardShape.WIDE) }))
+        show(state) { HomeScreen(state, Posture(unfolded), actions, emptyFlow(), true) }
+        shoot("plain-$name")
+        // One logo in the banner at the top, not two.
+        val hero = compose.onNodeWithText("Continue").getUnclippedBoundsInRoot().top
+        val logos = compose.onAllNodes(hasContentDescription("Star Harbour"), useUnmergedTree = true)
+        val drawn = logos.fetchSemanticsNodes().indices.count { logos[it].getUnclippedBoundsInRoot().bottom < hero }
+        assertEquals(1, drawn)
+    }
+
+    @Test @Config(qualifiers = COVER) fun `a plain banner lets the logo be the design, folded`() = plainHero("folded", false)
+    @Test @Config(qualifiers = INNER) fun `a plain banner lets the logo be the design, unfolded`() = plainHero("unfolded", true)
 
     private fun searching(name: String, unfolded: Boolean) {
         val state = Samples.home(Samples.apps(sorted = true, art = ::art))
