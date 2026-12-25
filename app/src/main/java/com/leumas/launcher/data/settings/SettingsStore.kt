@@ -28,13 +28,16 @@ data class LauncherSettings(
     val nuvioBackupUri: String = "",
     /** Tells a newly exported backup from the one already read. */
     val nuvioBackupStamp: Int = 0,
-    /** Whose favourites and hidden groups to use, and which profiles the backup has. */
-    val nuvioProfile: Int = 1,
+    /** Whose groups and favourites to use (0: the profile with most groups of its own), and which profiles the backup has. */
+    val nuvioProfile: Int = 0,
     val nuvioProfiles: List<Int> = listOf(1),
     /** Bring in the groups and channels hidden in Nuvio as well. */
     val showHiddenTv: Boolean = false,
     /** How many groups are being left out. */
     val hiddenTvGroups: Int = 0,
+    /** The favourites last read from Nuvio, so ones changed in the launcher stand until they change there. */
+    val nuvioFavouritesStamp: Int = 0,
+    val nuvio: NuvioCopy = NuvioCopy(),
     val leagues: Set<String> = setOf("soccer/eng.1", "soccer/uefa.champions", "racing/f1", "mma/ufc"),
     val hideScores: Boolean = false,
     /** Open an app on the first tap on the big screen too, instead of showing it in the hero first. */
@@ -50,6 +53,9 @@ data class LauncherSettings(
     /** Seconds each thing stays in the hero; 0 keeps it still. */
     val heroSeconds: Int = 8,
 )
+
+/** What the last backup held, to show in Settings. */
+@Serializable data class NuvioCopy(val savedAt: Long = 0, val profile: Int = 1, val groups: Int = 0, val names: Int = 0, val missing: Int = 0)
 
 /** A YouTube channel whose new videos are shown. */
 @Serializable data class Follow(val id: String, val name: String)
@@ -69,10 +75,12 @@ class SettingsStore(private val context: Context) {
         val meetube = stringPreferencesKey("meetube_package")
         val backup = stringPreferencesKey("nuvio_backup_uri")
         val stamp = intPreferencesKey("nuvio_backup_stamp")
-        val profile = intPreferencesKey("nuvio_profile")
+        val profile = intPreferencesKey("nuvio_profile_picked")
         val profiles = stringPreferencesKey("nuvio_profiles")
         val showHidden = booleanPreferencesKey("show_hidden_tv")
         val hiddenGroups = intPreferencesKey("hidden_tv_groups")
+        val favouritesStamp = intPreferencesKey("nuvio_favourites_stamp")
+        val copy = stringPreferencesKey("nuvio_copy")
         val leagues = stringSetPreferencesKey("leagues")
         val hideScores = booleanPreferencesKey("hide_scores")
         val welcomed = booleanPreferencesKey("welcomed")
@@ -107,6 +115,8 @@ class SettingsStore(private val context: Context) {
             nuvioProfiles = list<Int>(p[K.profiles]).ifEmpty { d.nuvioProfiles },
             showHiddenTv = p[K.showHidden] ?: d.showHiddenTv,
             hiddenTvGroups = p[K.hiddenGroups] ?: d.hiddenTvGroups,
+            nuvioFavouritesStamp = p[K.favouritesStamp] ?: 0,
+            nuvio = p[K.copy]?.let { runCatching { json.decodeFromString<NuvioCopy>(it) }.getOrNull() } ?: d.nuvio,
             leagues = p[K.leagues] ?: d.leagues,
             hideScores = p[K.hideScores] ?: d.hideScores,
             welcomed = p[K.welcomed] ?: d.welcomed,
@@ -134,6 +144,8 @@ class SettingsStore(private val context: Context) {
             p[K.profiles] = json.encodeToString(s.nuvioProfiles)
             p[K.showHidden] = s.showHiddenTv
             p[K.hiddenGroups] = s.hiddenTvGroups
+            p[K.favouritesStamp] = s.nuvioFavouritesStamp
+            p[K.copy] = json.encodeToString(s.nuvio)
             p[K.leagues] = s.leagues
             p[K.hideScores] = s.hideScores
             p[K.welcomed] = s.welcomed

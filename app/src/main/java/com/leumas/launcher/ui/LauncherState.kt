@@ -127,6 +127,7 @@ data class PickerState(
 data class LiveBrowserState(
     val query: String = "",
     val groups: List<com.leumas.launcher.data.db.TvGroup> = emptyList(),
+    val logos: Map<String, List<String>> = emptyMap(),
     /** The group that's open; null for the list of groups. */
     val open: LiveGroup? = null,
     val channels: List<ChannelEntity> = emptyList(),
@@ -139,6 +140,7 @@ data class LiveBrowserState(
 sealed interface LiveGroup {
     data object All : LiveGroup
     data object Starred : LiveGroup
+    data object Recent : LiveGroup
     data class Named(val name: String) : LiveGroup
 }
 

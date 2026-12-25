@@ -57,14 +57,14 @@ interface TvDao {
     @Query("SELECT * FROM tv_sources ORDER BY rowid") suspend fun sources(): List<TvSourceEntity>
     @Upsert suspend fun putSource(source: TvSourceEntity)
     @Query("DELETE FROM tv_sources WHERE id = :id") suspend fun deleteSource(id: String)
-    @Query("DELETE FROM tv_channels WHERE sourceId = :id") suspend fun deleteChannelsOf(id: String)
+    @Query("DELETE FROM tv_channels") suspend fun deleteChannels()
     @Query("DELETE FROM tv_channels WHERE sourceId NOT IN (SELECT id FROM tv_sources)") suspend fun deleteOrphans()
     @Query("DELETE FROM tv_sources WHERE synced = 1") suspend fun deleteSyncedSources()
     @Insert(onConflict = OnConflictStrategy.REPLACE) suspend fun insertChannels(channels: List<ChannelEntity>)
 
     @Transaction
-    suspend fun replaceChannels(sourceId: String, channels: List<ChannelEntity>) {
-        deleteChannelsOf(sourceId)
+    suspend fun replaceChannels(channels: List<ChannelEntity>) {
+        deleteChannels()
         channels.chunked(500).forEach { insertChannels(it) }
     }
 
@@ -75,39 +75,47 @@ interface TvDao {
         deleteOrphans()
     }
 
-    @Query("SELECT COUNT(*) FROM tv_channels") fun observeCount(): Flow<Int>
-    @Query("SELECT COUNT(*) FROM tv_channels") suspend fun count(): Int
+    @Query("SELECT COUNT(DISTINCT base) FROM tv_channels") fun observeCount(): Flow<Int>
+    @Query("SELECT COUNT(DISTINCT base) FROM tv_channels") suspend fun count(): Int
     @Query("SELECT `key` FROM tv_channels WHERE favourite >= 0 ORDER BY favourite") suspend fun favouriteKeys(): List<String>
     @Query("SELECT `key` FROM tv_channels WHERE recent >= 0 ORDER BY recent") suspend fun recentKeys(): List<String>
 
     /** Favourites first, then recently watched, then one from every group in turn, so no group crowds out the rest. */
     @Query(
-        """SELECT `key`, sourceId, name, logo, groupName, tvgId, position, favourite, recent FROM
-           (SELECT *, ROW_NUMBER() OVER (PARTITION BY groupName ORDER BY sourceId, position) AS place FROM tv_channels) ORDER BY
+        """SELECT `key`, sourceId, name, logo, groupName, tvgId, position, favourite, recent, base FROM
+           (SELECT *, ROW_NUMBER() OVER (PARTITION BY groupName ORDER BY position) AS place FROM tv_channels) ORDER BY
            CASE WHEN favourite >= 0 THEN 0 WHEN recent >= 0 THEN 1 ELSE 2 END,
-           CASE WHEN favourite >= 0 THEN favourite WHEN recent >= 0 THEN recent ELSE place END, sourceId, position
+           CASE WHEN favourite >= 0 THEN favourite WHEN recent >= 0 THEN recent ELSE place END, position
            LIMIT :limit""",
     )
     fun observeHome(limit: Int): Flow<List<ChannelEntity>>
 
     /** The first [each] channels of every one of these groups. */
     @Query(
-        """SELECT `key`, sourceId, name, logo, groupName, tvgId, position, favourite, recent FROM
-           (SELECT *, ROW_NUMBER() OVER (PARTITION BY groupName ORDER BY sourceId, position) AS place FROM tv_channels WHERE groupName IN (:groups))
-           WHERE place <= :each ORDER BY sourceId, position""",
+        """SELECT `key`, sourceId, name, logo, groupName, tvgId, position, favourite, recent, base FROM
+           (SELECT *, ROW_NUMBER() OVER (PARTITION BY groupName ORDER BY position) AS place FROM tv_channels WHERE groupName IN (:groups))
+           WHERE place <= :each ORDER BY position""",
     )
     fun observeGroups(groups: List<String>, each: Int): Flow<List<ChannelEntity>>
 
-    /** Every group in the provider's order. */
-    @Query("SELECT groupName AS name, COUNT(*) AS count FROM tv_channels GROUP BY groupName ORDER BY MIN(sourceId), MIN(position)")
+    /** The first few logos of each group, for its card. */
+    @Query(
+        """SELECT groupName AS name, logo FROM
+           (SELECT groupName, logo, position, ROW_NUMBER() OVER (PARTITION BY groupName ORDER BY position) AS place FROM tv_channels WHERE groupName != '' AND logo IS NOT NULL)
+           WHERE place <= 4 ORDER BY position""",
+    )
+    fun observePreviews(): Flow<List<GroupLogo>>
+
+    /** Every group, in order. */
+    @Query("SELECT groupName AS name, COUNT(*) AS count FROM tv_channels WHERE groupName != '' GROUP BY groupName ORDER BY MIN(position)")
     fun observeGroupList(): Flow<List<TvGroup>>
 
     @Query(
-        """SELECT * FROM tv_channels WHERE (:group IS NULL OR groupName = :group) AND (:starred = 0 OR favourite >= 0)
+        """SELECT * FROM tv_channels WHERE (:group IS NULL OR groupName = :group) AND (:starred = 0 OR favourite >= 0) AND (:recent = 0 OR recent >= 0)
            AND (name LIKE '%' || :query || '%' OR groupName LIKE '%' || :query || '%')
-           ORDER BY CASE WHEN :starred = 1 THEN favourite ELSE 0 END, sourceId, position""",
+           ORDER BY CASE WHEN :starred = 1 THEN favourite WHEN :recent = 1 THEN recent ELSE 0 END, position""",
     )
-    suspend fun search(query: String, group: String? = null, starred: Boolean = false): List<ChannelEntity>
+    suspend fun search(query: String, group: String? = null, starred: Boolean = false, recent: Boolean = false): List<ChannelEntity>
 
     @Query("SELECT DISTINCT tvgId FROM tv_channels WHERE tvgId IS NOT NULL AND (favourite >= 0 OR recent >= 0)")
     suspend fun savedGuideIds(): List<String>
@@ -142,8 +150,8 @@ interface WatchingDao {
         AppEntity::class, ArtworkEntity::class, TvSourceEntity::class,
         ChannelEntity::class, ProgrammeEntity::class, WatchingEntity::class,
     ],
-    version = 3,
-    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)], // 2: favourite and renamed apps. 3: backup servers
+    version = 4,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3), AutoMigration(from = 3, to = 4)], // 2: favourite and renamed apps. 3: backup servers. 4: channels in several groups
 )
 abstract class LauncherDatabase : RoomDatabase() {
     abstract fun apps(): AppDao

@@ -161,10 +161,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         // A search looks everywhere; otherwise it's the open group.
         combine(liveQuery.debounce(150), liveGroup, c.liveTv.channelCount, c.liveTv.homeChannels()) { q, g, _, _ -> q.trim() to g }.mapLatest { (q, g) ->
             g to if (q.isEmpty() && g == null) emptyList()
-            else c.liveTv.search(q, (g as? LiveGroup.Named)?.name.takeIf { q.isEmpty() }, starred = q.isEmpty() && g == LiveGroup.Starred)
+            else c.liveTv.search(q, (g as? LiveGroup.Named)?.name.takeIf { q.isEmpty() }, starred = q.isEmpty() && g == LiveGroup.Starred, recent = q.isEmpty() && g == LiveGroup.Recent)
         },
-        c.liveTv.sources, c.liveTv.groups, combine(c.liveTv.channelCount, c.liveTv.loading, ::Pair),
-    ) { query, (group, found), sources, groups, (total, loading) -> LiveBrowserState(query, groups, group, found, sources, total, loading) }
+        c.liveTv.sources, combine(c.liveTv.groups, c.liveTv.previews) { g, l -> g to l.groupBy({ it.name }, { it.logo }) }, combine(c.liveTv.channelCount, c.liveTv.loading, ::Pair),
+    ) { query, (group, found), sources, (groups, logos), (total, loading) -> LiveBrowserState(query, groups, logos, group, found, sources, total, loading) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), LiveBrowserState())
 
     init {
@@ -341,7 +341,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             }
             is HomeItem.Channel -> {
                 viewModelScope.launch { c.liveTv.watched(item.channel) }
-                nuvio(c.nuvio.channel(item.channel.key))
+                nuvio(c.nuvio.channel(item.channel.link))
             }
             is HomeItem.Game -> nuvio(c.nuvio.game(item.game.nuvioId))
             is HomeItem.Release -> nuvio(c.nuvio.title(item.info.type, item.info.id))
@@ -451,7 +451,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     /** Changes which of Nuvio's channels come across, and loads them again. */
-    fun changeTv(change: (LauncherSettings) -> LauncherSettings) { viewModelScope.launch { c.settings.update(change); c.liveTv.refresh(force = true) } }
+    fun changeTv(change: (LauncherSettings) -> LauncherSettings) { viewModelScope.launch { c.settings.update(change); c.liveTv.refresh() } }
     fun openChannel(channel: ChannelEntity) = open(HomeItem.Channel(channel, null, null))
     fun toggleFavourite(channel: ChannelEntity) { viewModelScope.launch { c.liveTv.toggleFavourite(channel) } }
     fun refreshLive() { viewModelScope.launch { c.liveTv.refresh(force = true) } }

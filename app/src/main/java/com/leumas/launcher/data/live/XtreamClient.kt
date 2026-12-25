@@ -76,13 +76,13 @@ class TvHttp(http: OkHttpClient) {
 class XtreamClient(private val tv: TvHttp) {
 
     /** Tries each of the account's servers, then the same account's plain playlist. */
-    fun channels(source: TvSourceEntity): List<M3uEntry> {
+    fun channels(source: TvSourceEntity): M3uPlaylist {
         if (source.xtreamUser.isBlank() || source.xtreamPass.isBlank()) throw LoginProblem("It has no username or password.")
         var first: Exception? = null
         for (ask in listOf(::fromApi, ::fromPlaylist)) for (server in servers(source)) {
             try {
                 val found = ask(server, source)
-                if (found.isNotEmpty()) return found
+                if (found.entries.isNotEmpty()) return found
                 if (first == null) first = SourceProblem("The account works, but it has no live channels.")
             } catch (e: LoginProblem) {
                 throw e
@@ -95,13 +95,13 @@ class XtreamClient(private val tv: TvHttp) {
         throw first ?: SourceProblem("It has no server address.")
     }
 
-    private fun fromApi(server: String, source: TvSourceEntity): List<M3uEntry> {
+    private fun fromApi(server: String, source: TvSourceEntity): M3uPlaylist {
         checkAccount(server, source)
-        val groups = HashMap<String, String>()
+        val groups = LinkedHashMap<String, String>()
         // Busy servers refuse now and then, so a second try is worth it. Channels are still worth having without groups.
         for (attempt in 1..2) if (groups.isEmpty()) optional {
             tv.open(link(server, source, "player_api.php", "action" to "get_live_categories"), source.userAgent) { input ->
-                objects(input) { o -> o["category_id"]?.let { groups[it] = o["category_name"].orEmpty() } }
+                objects(input) { o -> o["category_id"]?.let { groups[it] = groupName(o["category_name"]) } }
             }
         }
         val out = ArrayList<M3uEntry>()
@@ -116,22 +116,24 @@ class XtreamClient(private val tv: TvHttp) {
                     name = name,
                     tvgId = o["epg_channel_id"]?.replace("\"", "'")?.trim()?.ifEmpty { null },
                     logo = o["stream_icon"]?.trim()?.ifEmpty { null },
-                    group = (groups[o["category_id"]] ?: groups[o["category_ids"]]).orEmpty().split(';').first().trim().ifEmpty { "Uncategorized" },
-                    url = "",
+                    group = groups[o["category_id"]] ?: groups[o["category_ids"]] ?: groupName(null),
+                    url = "", number = o["num"]?.toIntOrNull(),
                 )
             }
         }
-        if (groups.isNotEmpty() || out.isEmpty()) return out
+        if (groups.isNotEmpty() || out.isEmpty()) return M3uPlaylist(out, groups = groups.values.distinct())
         // The plain playlist names the groups as well; its links end in the same channel numbers.
         val named = HashMap<String, String>()
-        optional { fromPlaylist(server, source).forEach { named[it.url.substringBefore('?').substringAfterLast('/').substringBefore('.')] = it.group } }
-        return out.mapIndexed { i, e -> named[ids[i]]?.let { e.copy(group = it) } ?: e }
+        optional { fromPlaylist(server, source).entries.forEach { named[it.url.substringBefore('?').substringAfterLast('/').substringBefore('.')] = it.group } }
+        return M3uPlaylist(out.mapIndexed { i, e -> named[ids[i]]?.let { e.copy(group = it) } ?: e })
     }
 
     private inline fun optional(ask: () -> Unit) = try { ask() } catch (_: IOException) { } catch (_: IllegalStateException) { }
 
-    private fun fromPlaylist(server: String, source: TvSourceEntity): List<M3uEntry> =
-        tv.open(link(server, source, "get.php", "type" to "m3u_plus", "output" to "ts"), source.userAgent) { M3uParser.parse(it.bufferedReader()) }.entries
+    private fun groupName(name: String?) = name.orEmpty().replace("\"", "'").split(';').first().trim().ifEmpty { "Uncategorized" }
+
+    private fun fromPlaylist(server: String, source: TvSourceEntity): M3uPlaylist =
+        tv.open(link(server, source, "get.php", "type" to "m3u_plus", "output" to "ts"), source.userAgent) { M3uParser.parse(it.bufferedReader()) }
 
     private fun checkAccount(server: String, source: TvSourceEntity) {
         var auth: String? = null

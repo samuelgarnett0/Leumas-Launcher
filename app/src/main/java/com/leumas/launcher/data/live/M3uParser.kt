@@ -2,8 +2,9 @@ package com.leumas.launcher.data.live
 
 import java.io.BufferedReader
 
-data class M3uEntry(val name: String, val tvgId: String?, val logo: String?, val group: String, val url: String)
-data class M3uPlaylist(val entries: List<M3uEntry>, val guideUrls: List<String>)
+data class M3uEntry(val name: String, val tvgId: String?, val logo: String?, val group: String, val url: String, val number: Int? = null)
+/** [groups] is the provider's own order, when it gives one. */
+data class M3uPlaylist(val entries: List<M3uEntry>, val guideUrls: List<String> = emptyList(), val groups: List<String> = emptyList())
 
 /** Reads live channels from an M3U playlist. Films and episodes in the same list are left out. */
 object M3uParser {
@@ -48,6 +49,7 @@ object M3uParser {
             logo = attrs["tvg-logo"]?.trim()?.ifEmpty { null },
             group = (attrs["group-title"] ?: group).orEmpty().split(';').first().trim().ifEmpty { "Uncategorized" },
             url = url,
+            number = (attrs["tvg-chno"] ?: attrs["channel-number"] ?: attrs["tvg-num"])?.trim()?.toIntOrNull(),
         )
     }
 

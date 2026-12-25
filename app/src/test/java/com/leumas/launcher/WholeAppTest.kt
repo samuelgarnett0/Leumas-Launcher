@@ -158,9 +158,9 @@ class WholeAppTest {
 
     private fun groups(tag: String) {
         val names = listOf("UK Entertainment", "UK Sports", "UK News", "UK Kids", "Movies 24/7", "USA Entertainment", "USA Sports", "Ireland", "Documentaries", "Music")
-        val channels = names.flatMapIndexed { g, group -> (0 until 40).map { ChannelEntity("$g-$it", "p", "$group ${it + 1}", null, group, null, g * 40 + it, if (g == 1 && it < 2) it else -1, -1) } }
+        val channels = names.flatMapIndexed { g, group -> (0 until 40).map { ChannelEntity("$g-$it", "p", "$group ${it + 1}", null, group, null, g * 40 + it, if (g == 1 && it < 2) it else -1, -1, base = "$g-$it") } }
         val dao = ApplicationProvider.getApplicationContext<LauncherApp>().container.database.tv()
-        runBlocking { dao.putSource(TvSourceEntity(id = "p", name = "TV", m3uUrl = "", xtreamServer = "", xtreamUser = "", xtreamPass = "", userAgent = "", epgUrl = "", synced = false, lastUpdated = System.currentTimeMillis())); dao.replaceChannels("p", channels) }
+        runBlocking { dao.putSource(TvSourceEntity(id = "p", name = "TV", m3uUrl = "", xtreamServer = "", xtreamUser = "", xtreamPass = "", userAgent = "", epgUrl = "", synced = false, lastUpdated = System.currentTimeMillis())); dao.replaceChannels(channels) }
         until { vm.state.value.tvGroups.map { it.name } == names }
         vm.show(Overlay.LiveTv); until { vm.liveBrowser.value.groups.size == 10 }
         compose.onNodeWithText("USA Entertainment").assertIsDisplayed(); shoot("app-groups-$tag")

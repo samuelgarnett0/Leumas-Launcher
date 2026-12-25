@@ -13,48 +13,84 @@ data class NuvioBackup(
     val sources: List<TvSourceEntity>,
     val favourites: List<String>,
     val recents: List<String>,
-    val hiddenChannels: Set<String>,
-    val hiddenGroups: Set<String>,
-    /** Behind a PIN in Nuvio, so never on a home screen anyone can see. */
-    val lockedGroups: Set<String>,
+    /** The groups, names, logos and order made in Nuvio. */
+    val setup: TvSetup,
     /** Sources of a kind the launcher can't read (Stalker portals, add-on lists). */
     val skipped: Int,
+    /** When it was exported. */
+    val savedAt: Long = 0,
     /** Teams and competitions followed in its Sports hub. */
     val teams: List<Team> = emptyList(),
     val leagues: Set<String> = emptySet(),
-    /** The numbers of the profiles that keep choices of their own. */
+    /** Whose arrangement this is, and the numbers of the profiles that keep choices of their own. */
+    val profile: Int = 1,
     val profiles: List<Int> = listOf(1),
 ) {
     companion object {
         private val json = Json { isLenient = true; ignoreUnknownKeys = true }
+        private val PROFILE = Regex("_p(\\d+)$")
+        /** Kept for each profile; everything else is shared by all of them. */
+        private val PERSONAL = listOf(
+            "favorites", "recent", "custom_groups", "group_order", "channel_order", "channel_copies",
+            "hidden_channels", "hidden_groups", "hidden_playlists", "favorite_groups", "own_order_lists",
+        )
 
-        /**
-         * Null when [text] isn't such a backup. Favourites and hidden groups are those of one [profile]: what a
-         * child's profile hides says nothing about anyone else's. Groups behind a PIN stay out for everybody.
-         */
-        fun parse(text: String, profile: Int = 1): NuvioBackup? {
+        /** Null when [text] isn't such a backup. [profile] 0 picks the profile with the most in its own groups. */
+        fun parse(text: String, profile: Int = 0): NuvioBackup? {
             val root = runCatching { json.parseToJsonElement(text) as? JsonObject }.getOrNull() ?: return null
             val data = root["data"] as? JsonObject ?: root
             fun value(key: String): JsonElement? = (data[key] as? JsonObject)?.get("v")
             if (value("playlists") == null) return null
 
-            fun nested(key: String): JsonArray? = (value(key) as? JsonPrimitive)?.contentOrNull
-                ?.let { runCatching { json.parseToJsonElement(it) as? JsonArray }.getOrNull() }
+            /** Lists and maps are stored as JSON text; sets as they are. */
+            fun decoded(key: String): JsonElement? = when (val v = value(key)) {
+                is JsonPrimitive -> v.contentOrNull?.let { runCatching { json.parseToJsonElement(it) }.getOrNull() }
+                else -> v
+            }
+            fun nested(key: String): JsonArray? = decoded(key) as? JsonArray
 
-            /** A list is stored as JSON text or as a set; every profile but the first has its own copy ("favorites_p2"). */
-            fun copies(name: String) = data.keys.filter { it == name || it.matches(Regex(Regex.escape(name) + "_p\\d+")) }.sorted()
-            fun strings(name: String, from: List<String> = listOf(if (profile > 1) "${name}_p$profile" else name)): List<String> = from
-                .flatMap { key -> (value(key) as? JsonArray ?: nested(key)).orEmpty() }
-                .mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
-                .distinct()
+            // Profiles can be matched to share one arrangement, and a setting can be shared by all or made one's own.
+            val matched = nested("profile_match_groups").orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                .map { g -> g.split(',').mapNotNull { it.trim().toIntOrNull() } }.filter { it.size > 1 }
+            val rules = (decoded("settings_sharing_device_v1") as? JsonObject)?.get("policy") as? JsonObject
+            val shared = (rules?.get("all") as? JsonArray).strings().toSet()
+            val own = (rules?.get("individual") as? JsonArray).strings().toSet()
+            /** Where a setting was moved to when its sharing was changed by hand. */
+            fun moved(name: String, who: Int) = when {
+                "live/$name@$who" in own -> "${name}_p$who"
+                "live/$name" in shared -> "${name}_all"
+                else -> null
+            }?.takeIf { value(it) != null }
+            fun keyFor(name: String, who: Int): String {
+                moved(name, who)?.let { return it }
+                val friends = matched.firstOrNull { who in it }
+                val owner = if (name == "recent") who else friends?.min() ?: who
+                val key = if (owner <= 1) name else "${name}_p$owner"
+                // Until a profile is set up it sees the first one's.
+                val ready = friends != null || (value("profile_seeded_p$who") as? JsonPrimitive)?.contentOrNull == "true"
+                return if (value(key) == null && !ready) name else key
+            }
+            fun ownGroups(who: Int) = nested(keyFor("custom_groups", who)).orEmpty().mapNotNull { it as? JsonObject }
+                .map { g -> OwnGroup(g.text("id"), g.text("name"), (g["keys"] as? JsonArray).strings()) }
 
-            val guideUrl = nested("epg_sources").orEmpty()
+            val profiles = (data.keys.filter { it.replace(PROFILE, "") in PERSONAL }.mapNotNull { PROFILE.find(it)?.groupValues?.get(1)?.toIntOrNull() } + 1).distinct().sorted()
+            val who = profile.takeIf { it > 0 } ?: profiles.maxBy { n -> ownGroups(n).sumOf { it.keys.size } }
+
+            fun strings(name: String) = nested(keyFor(name, who)).strings()
+            fun lists(name: String) = (decoded(keyFor(name, who)) as? JsonObject).orEmpty().mapValues { (_, v) -> (v as? JsonArray).strings() }
+            fun texts(name: String) = (decoded(moved(name, who) ?: name) as? JsonObject).orEmpty().mapNotNull { (k, v) -> (v as? JsonPrimitive)?.contentOrNull?.let { k to it } }.toMap()
+            fun text(name: String) = (value(moved(name, who) ?: name) as? JsonPrimitive)?.contentOrNull.orEmpty()
+
+            val guideUrls = nested("epg_sources").orEmpty()
                 .mapNotNull { it as? JsonObject }
-                .firstOrNull { it.text("enabled") != "false" }?.text("url").orEmpty()
+                .filter { it.text("enabled") != "false" }.map { it.text("url") }.filter { it.isNotBlank() }.distinct().joinToString("\n")
 
             var skipped = 0
+            var live = 0
             val sources = nested("playlists").orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { p ->
                 if (p.text("enabled") == "false" || p.text("importLive") == "false") return@mapNotNull null
+                live++
+                if (p.text("sportsOnly") == "true") return@mapNotNull null // kept out of its channel list
                 val m3u = p.text("url")
                 val kind = p.text("sourceType").ifBlank { p.text("providerKind") }
                 val server = if (kind == "m3u") "" else p.text("xtreamServer")
@@ -70,7 +106,7 @@ data class NuvioBackup(
                     xtreamUser = p.text("xtreamUsername"),
                     xtreamPass = p.text("xtreamPassword"),
                     userAgent = p.text("userAgent").ifBlank { p.text("fallbackUserAgent") },
-                    epgUrl = guideUrl,
+                    epgUrl = guideUrls,
                     backupServers = (p["xtreamBackupHosts"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.joinToString("\n"),
                     synced = true,
                 )
@@ -92,19 +128,39 @@ data class NuvioBackup(
                 teams = teams,
                 leagues = leagues,
                 sources = sources,
-                favourites = strings("favorites").map(::baseKey).distinct(),
-                recents = strings("recent").map(::baseKey).distinct(),
-                hiddenChannels = strings("hidden_channels").toSet(),
-                hiddenGroups = strings("hidden_groups").toSet(),
-                lockedGroups = strings("locked_groups", copies("locked_groups")).toSet(),
-                profiles = (listOf("favorites", "hidden_groups", "hidden_channels", "recent").flatMap(::copies)
-                    .mapNotNull { Regex("_p(\\d+)$").find(it)?.groupValues?.get(1)?.toIntOrNull() } + 1).distinct().sorted(),
+                favourites = strings("favorites").distinct(),
+                recents = strings("recent").distinct(),
+                savedAt = root.text("savedAt").toLongOrNull() ?: 0,
+                profile = who,
+                profiles = profiles,
+                setup = TvSetup(
+                    ownGroups = ownGroups(who),
+                    groupNames = texts("group_names"),
+                    groupOrder = strings("group_order"),
+                    firstGroups = strings("favorite_groups").toSet(),
+                    channelNames = texts("channel_names"),
+                    channelLogos = texts("channel_logos"),
+                    channelNumbers = texts("channel_numbers").mapNotNull { (k, v) -> v.toIntOrNull()?.let { k to it } }.toMap(),
+                    channelOrder = lists("channel_order"),
+                    copies = lists("channel_copies"),
+                    guides = texts("epg_overrides").mapValues { (_, v) -> if (v.startsWith("__none__")) "" else v.substringAfter('\u0001', "") },
+                    hiddenChannels = strings("hidden_channels").toSet(),
+                    hiddenGroups = strings("hidden_groups").toSet(),
+                    hiddenSources = strings("hidden_playlists").toSet(),
+                    lockedGroups = if (text("parental_pin").length >= 4) nested("locked_groups").strings().toSet() else emptySet(),
+                    handSorted = strings("own_order_lists").toSet(),
+                    channelSort = text("channel_sort").ifBlank { "PLAYLIST" },
+                    groupSort = text("group_sort").ifBlank { "custom" },
+                    removals = NameCleaner.terms(text("name_removals")),
+                    cleanNames = text("clean_channel_names") == "true",
+                    cleanGroups = text("clean_group_names") == "true",
+                    several = live > 1,
+                ),
                 skipped = skipped,
             )
         }
 
-        /** A favourite saved from another group carries that group after a line break. */
-        private fun baseKey(key: String) = key.substringBefore('\n')
+        private fun JsonArray?.strings(): List<String> = orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
         private fun JsonObject.text(key: String): String = (this[key] as? JsonPrimitive)?.contentOrNull.orEmpty()
     }
 }

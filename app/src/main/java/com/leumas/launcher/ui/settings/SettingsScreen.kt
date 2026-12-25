@@ -246,16 +246,24 @@ private fun LiveSection(state: HomeState, live: LiveBrowserState, vm: LauncherVi
             Pill(if (busy) "Adding…" else "Add", selected = true, enabled = !busy && link.trim().startsWith("http")) { busy = true; vm.addPlaylist(link, guide, finish) }
         }
         if (live.total > 0) Note("${live.total} channels in ${live.groups.size} groups.")
+        val copy = state.settings.nuvio
+        if (state.settings.nuvioBackupUri.isNotBlank() && copy.savedAt > 0) {
+            val made = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT).format(java.util.Date(copy.savedAt))
+            Note(
+                "Nuvio backup made $made, with ${copy.groups} groups of your own and ${copy.names} names you've changed. For anything changed since, export it again." +
+                    if (copy.missing > 0) " ${copy.missing} channels in your groups aren't in your provider's list any more." else "",
+            )
+        }
         if (state.settings.nuvioProfiles.size > 1) {
             Text("Nuvio profile", style = MaterialTheme.typography.titleSmall)
-            Note("Its favourites are used, and the groups it hides stay hidden.")
+            Note("Its groups, order and favourites are used, and what it hides stays hidden.")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(9.dp), verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                state.settings.nuvioProfiles.forEach { n -> Pill("Profile $n", selected = n == state.settings.nuvioProfile, enabled = !live.loading) { vm.changeTv { it.copy(nuvioProfile = n) } } }
+                state.settings.nuvioProfiles.forEach { n -> Pill("Profile $n", selected = n == (state.settings.nuvioProfile.takeIf { it > 0 } ?: copy.profile), enabled = !live.loading) { vm.changeTv { it.copy(nuvioProfile = n) } } }
             }
         }
         val hidden = state.settings.hiddenTvGroups
         if (state.settings.nuvioBackupUri.isNotBlank() && (hidden > 0 || state.settings.showHiddenTv)) Toggle(
-            "Show what's hidden in Nuvio", if (hidden > 0) "$hidden groups are left out now. Groups with a PIN stay hidden either way." else "Groups with a PIN stay hidden either way.",
+            "Show what's hidden in Nuvio", if (hidden > 0) "$hidden of your provider's groups are hidden there. Groups with a PIN stay hidden either way." else "Groups with a PIN stay hidden either way.",
             state.settings.showHiddenTv,
         ) { on -> vm.changeTv { it.copy(showHiddenTv = on) } }
         live.sources.forEach { source ->

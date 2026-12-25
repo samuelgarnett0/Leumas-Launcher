@@ -172,7 +172,7 @@ class HomeSourcesTest {
     }
 
     /** Someone updating from the first version keeps what they sorted. */
-    @Test fun `older databases are upgraded`() = listOf(1, 2).forEach { version -> runBlocking {
+    @Test fun `older databases are upgraded`() = listOf(1, 2, 3).forEach { version -> runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val file = context.getDatabasePath("launcher.db").apply { parentFile!!.mkdirs(); delete() }
         val schema = json.parseToJsonElement(File("schemas/com.leumas.launcher.data.db.LauncherDatabase/$version.json").readText())

@@ -7,6 +7,7 @@ import com.leumas.launcher.data.db.ChannelEntity
 import com.leumas.launcher.data.db.ProgrammeEntity
 import com.leumas.launcher.data.db.TvDao
 import com.leumas.launcher.data.db.TvSourceEntity
+import com.leumas.launcher.data.settings.NuvioCopy
 import com.leumas.launcher.data.settings.SettingsStore
 import com.leumas.launcher.data.settings.tvGroups
 import kotlinx.coroutines.Dispatchers
@@ -14,11 +15,13 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import java.io.File
 import java.io.IOException
 import java.util.UUID
 
@@ -31,13 +34,17 @@ class LiveTvRepository(
 ) {
     private val tv = TvHttp(http)
     private val xtream = XtreamClient(tv)
+    private val cache = ChannelCache(File(context.filesDir, "channels"))
     val sources = dao.observeSources()
     val channelCount = dao.observeCount()
-    fun homeChannels() = dao.observeHome(HOME_CHANNELS)
+    /** The same channel can be in several groups; the home row has it once. */
+    fun homeChannels() = dao.observeHome(HOME_CHANNELS * 3).map { list -> list.distinctBy { it.link }.take(HOME_CHANNELS) }
     fun programmes(now: Long) = dao.observeProgrammes(now, now + 3 * HOUR)
     val groups = dao.observeGroupList()
     fun channelsIn(groups: List<String>) = if (groups.isEmpty()) flowOf(emptyList()) else dao.observeGroups(groups, HOME_CHANNELS)
-    suspend fun search(query: String, group: String?, starred: Boolean) = dao.search(query, group, starred)
+    suspend fun search(query: String, group: String?, starred: Boolean, recent: Boolean = false) =
+        dao.search(query, group, starred, recent).let { list -> if (group == null) list.distinctBy { it.link } else list }
+    val previews = dao.observePreviews()
 
     private val _loading = MutableStateFlow(false)
     val loading: StateFlow<Boolean> = _loading
@@ -47,14 +54,19 @@ class LiveTvRepository(
     suspend fun importBackup(uri: Uri): String = withContext(Dispatchers.IO) {
         val backup = readBackup(uri) ?: return@withContext "That isn't a Nuvio + IPTV backup file"
         if (backup.sources.isEmpty()) return@withContext "That backup has no M3U or Xtream playlists in it"
-        settings.update { it.copy(nuvioBackupUri = uri.toString(), nuvioBackupStamp = 0) }
+        settings.update { it.copy(nuvioBackupUri = uri.toString(), nuvioBackupStamp = 0, nuvioFavouritesStamp = 0) }
         refresh(force = true)
         val failed = dao.sources().filter { it.synced && it.error != null }
         buildString {
             val (channels, groups) = dao.count() to dao.observeGroupList().first().size
             append("Synced $channels channel${if (channels == 1) "" else "s"} in $groups group${if (groups == 1) "" else "s"}")
             val hidden = settings.current().hiddenTvGroups
-            if (hidden > 0) append(". Left out $hidden hidden in Nuvio")
+            val copy = settings.current().nuvio
+            when {
+                copy.groups > 0 -> append(", ${copy.groups} of them your own")
+                hidden > 0 -> append(". Left out $hidden hidden in Nuvio")
+            }
+            if (copy.missing > 0) append("\n${copy.missing} of the channels in your groups aren't in your provider's list any more")
             failed.forEach { append("\n${it.name}: ${it.error}") }
             if (backup.skipped > 0) append("\n${backup.skipped} more of a type the launcher can't read")
         }
@@ -89,6 +101,7 @@ class LiveTvRepository(
 
     suspend fun removeSource(id: String) {
         dao.deleteSource(id)
+        refresh()
         dao.deleteOrphans()
     }
 
@@ -117,37 +130,17 @@ class LiveTvRepository(
             dao.replaceSynced(backup.sources.map { s -> s.copy(lastUpdated = before[s.id]?.lastUpdated ?: 0, error = before[s.id]?.error) })
         }
         val now = System.currentTimeMillis()
-        val sources = dao.sources()
-        val keys = ChannelKeys() // shared, as in Nuvio + IPTV: a repeat in a second playlist gets "#2" too
-        // A newly exported backup brings its own favourites and recents; between exports, what was
-        // changed in the launcher stands.
-        val stamp = backup?.hashCode() ?: 0
-        val newBackup = backup != null && stamp != saved.nuvioBackupStamp
-        val favourites = (if (newBackup) backup!!.favourites else dao.favouriteKeys()).order()
-        val recents = (if (newBackup) backup!!.recents else dao.recentKeys()).order()
-        val stale = force || newBackup || dao.count() == 0 || sources.any { now - it.lastUpdated > 12 * HOUR }
         val embeddedGuides = ArrayList<String>()
-        val leftOut = HashSet<String>()
-        if (stale) for (source in sources) {
+        var loaded = false
+        for (source in dao.sources()) {
+            if (!force && now - source.lastUpdated < 12 * HOUR && cache.has(source.id)) continue
+            loaded = true
             try {
-                val (entries, guides) = load(source)
-                embeddedGuides += guides
-                val several = sources.size > 1
-                val rows = entries.mapIndexedNotNull { i, e ->
-                    fun within(groups: Set<String>) = e.group in groups || (several && "${source.id}::${e.group}" in groups)
-                    val key = keys.next(source.id, e.tvgId, e.name)
-                    val locked = backup != null && within(backup.lockedGroups)
-                    val hidden = backup != null && !saved.showHiddenTv && (within(backup.hiddenGroups).also { if (it) leftOut += e.group } || key in backup.hiddenChannels)
-                    val favourite = favourites[key] ?: -1
-                    val adult = favourite < 0 && ADULT.containsMatchIn(e.group)
-                    if (locked || hidden || adult) return@mapIndexedNotNull null
-                    ChannelEntity(
-                        key = key, sourceId = source.id, name = e.name, logo = e.logo, groupName = e.group, tvgId = e.tvgId,
-                        position = i, favourite = favourite, recent = recents[key] ?: -1,
-                    )
-                }
-                dao.replaceChannels(source.id, rows)
-                dao.putSource(source.copy(lastUpdated = now, error = if (entries.isEmpty()) "There are no live channels in it." else null))
+                val list = load(source)
+                embeddedGuides += list.guideUrls
+                val keys = ChannelKeys()
+                if (list.entries.isNotEmpty()) cache.write(source.id, RawList(list.entries.map { e -> RawChannel(keys.next(source.id, e.tvgId, e.name), source.id, e.name, e.tvgId, e.logo, e.group, e.number) }, list.groups))
+                dao.putSource(source.copy(lastUpdated = now, error = if (list.entries.isEmpty()) "There are no live channels in it." else null))
             } catch (e: IOException) {
                 Log.w(TAG, "Playlist failed: ${e.javaClass.simpleName}") // never the link: it holds the login
                 dao.putSource(source.copy(error = SourceProblem.of(e)))
@@ -157,29 +150,46 @@ class LiveTvRepository(
         }
         // An account signed in to here gives way to the same one from Nuvio, whose channels open directly.
         val (synced, own) = dao.sources().filter { it.xtreamServer.isNotBlank() }.partition { it.synced }
-        for (mine in own) if (synced.any { it.error == null && it.lastUpdated > 0 && it.xtreamUser.trim() == mine.xtreamUser && mine.xtreamServer in XtreamClient.servers(it) }) removeSource(mine.id)
-        if (stale) settings.update { it.copy(hiddenTvGroups = leftOut.size) }
-        if (backup != null && backup.profiles != saved.nuvioProfiles) settings.update { it.copy(nuvioProfiles = backup.profiles) }
-        if (newBackup) settings.update { s ->
-            val leagues = LEAGUES.map { it.id }.filter { it in backup!!.leagues }
-            s.copy(nuvioBackupStamp = stamp, teams = backup!!.teams.ifEmpty { s.teams }, leagues = s.leagues + leagues)
+        for (mine in own) if (synced.any { it.error == null && it.lastUpdated > 0 && it.xtreamUser.trim() == mine.xtreamUser && mine.xtreamServer in XtreamClient.servers(it) }) dao.deleteSource(mine.id)
+
+        val stamp = listOf(backup, saved.showHiddenTv, dao.sources().map { it.id }, LAYOUT).hashCode()
+        // Until its backup can be read again (its file is being replaced, say), what's there stays.
+        val unreadable = backup == null && saved.nuvioBackupUri.isNotBlank()
+        if (!unreadable && (loaded || stamp != saved.nuvioBackupStamp)) {
+            // Newly exported favourites count; otherwise what was changed in the launcher stands.
+            val favouritesStamp = backup?.favourites?.hashCode() ?: 0
+            val favourites = if (backup != null && favouritesStamp != saved.nuvioFavouritesStamp) backup.favourites else dao.favouriteKeys()
+            val recents = (dao.recentKeys() + backup?.recents.orEmpty()).distinct()
+            val sources = dao.sources()
+            cache.keepOnly(sources.map { it.id })
+            val result = ChannelLayout(backup?.setup ?: TvSetup(), favourites, recents)
+                .arrange(sources.mapNotNull { s -> cache.read(s.id)?.let { s.id to it } }, saved.showHiddenTv)
+            dao.replaceChannels(result.channels)
+            settings.update { s ->
+                val leagues = LEAGUES.map { it.id }.filter { it in backup?.leagues.orEmpty() }
+                if (backup == null) s.copy(nuvioBackupStamp = stamp, hiddenTvGroups = 0)
+                else s.copy(
+                    nuvioBackupStamp = stamp, nuvioFavouritesStamp = favouritesStamp, hiddenTvGroups = result.hiddenGroups, nuvioProfiles = backup.profiles,
+                    nuvio = NuvioCopy(backup.savedAt, backup.profile, backup.setup.ownGroups.size, backup.setup.channelNames.size + backup.setup.groupNames.size, result.missing),
+                    teams = backup.teams.ifEmpty { s.teams }, leagues = if (stamp != saved.nuvioBackupStamp) s.leagues + leagues else s.leagues,
+                )
+            }
+            loaded = true
         }
-        if (stale || now - lastGuide > 3 * HOUR) {
-            loadGuide(sources, embeddedGuides, now)
+        if (loaded || now - lastGuide > 3 * HOUR) {
+            loadGuide(dao.sources(), embeddedGuides, now)
             lastGuide = now
         }
     }
-
-    private fun List<String>.order(): Map<String, Int> = withIndex().associate { it.value to it.index }
 
     private var lastGuide = 0L
 
     /** Fetches listings again, for channels newly put on the home screen. */
     suspend fun refreshGuide() { lastGuide = 0; refresh() }
 
-    private fun load(source: TvSourceEntity): Pair<List<M3uEntry>, List<String>> {
-        if (source.xtreamServer.isNotBlank()) return xtream.channels(source) to emptyList()
-        return tv.open(source.m3uUrl, source.userAgent) { M3uParser.parse(it.bufferedReader()) }.let { it.entries to it.guideUrls }
+    private fun load(source: TvSourceEntity): M3uPlaylist {
+        if (source.xtreamServer.isNotBlank()) return xtream.channels(source)
+        return tv.open(source.m3uUrl, source.userAgent) { M3uParser.parse(it.bufferedReader()) }
     }
 
     private suspend fun loadGuide(sources: List<TvSourceEntity>, embedded: List<String>, now: Long) {
@@ -187,7 +197,7 @@ class LiveTvRepository(
         val wanted = (dao.savedGuideIds() + shown.mapNotNull { it.tvgId }).mapTo(HashSet()) { it.trim().lowercase() }
         if (wanted.isEmpty()) return
         val links = sources.flatMap { s ->
-            listOfNotNull(s.epgUrl.ifBlank { null }?.let { it to "" }, if (s.xtreamServer.isNotBlank()) XtreamClient.guide(s)?.let { it to s.userAgent } else null)
+            s.epgUrl.split('\n').filter { it.isNotBlank() }.map { it to "" } + listOfNotNull(if (s.xtreamServer.isNotBlank()) XtreamClient.guide(s)?.let { it to s.userAgent } else null)
         } + embedded.map { it to "" }
         dao.dropOldProgrammes(now)
         for ((link, agent) in links.distinct()) {
@@ -216,6 +226,7 @@ class LiveTvRepository(
         const val TAG = "LiveTv"
         const val HOUR = 3_600_000L
         const val HOME_CHANNELS = 30
-        val ADULT = Regex("\\b(adults?|xxx|18\\+|porn)", RegexOption.IGNORE_CASE)
+        /** Goes up when channels are laid out differently, so an update of the launcher shows it at once. */
+        const val LAYOUT = 1
     }
 }

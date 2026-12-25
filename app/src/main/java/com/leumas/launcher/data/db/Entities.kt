@@ -79,7 +79,11 @@ data class ChannelEntity(
     /** Order among favourites / recents, or -1. */
     val favourite: Int = -1,
     val recent: Int = -1,
-)
+    /** The provider's own channel behind it: the same one can be in several groups. Nuvio's links use this. */
+    @ColumnInfo(defaultValue = "") val base: String = "",
+) {
+    val link get() = base.ifEmpty { key }
+}
 
 @Entity(tableName = "tv_programmes", primaryKeys = ["channelId", "start"], indices = [Index("stop")])
 data class ProgrammeEntity(
@@ -104,5 +108,7 @@ data class WatchingEntity(
     val updatedAt: Long,
 )
 
-/** A group of channels, as the provider names it. */
+/** A group of channels, as it's named in Nuvio or by the provider. */
 data class TvGroup(val name: String, val count: Int)
+
+data class GroupLogo(val name: String, val logo: String)

@@ -56,14 +56,14 @@ class LiveTvTest {
               "playlists":{"t":"str","v":"[{\"id\":\"p1\",\"name\":\"Home\",\"url\":\"http://h/list.m3u\",\"enabled\":true},{\"id\":\"p2\",\"name\":\"X\",\"url\":\"\",\"xtreamServer\":\"http://s:80\",\"xtreamUsername\":\"u\",\"xtreamPassword\":\"p\"},{\"id\":\"p3\",\"name\":\"Portal\",\"url\":\"http://z\",\"sourceType\":\"stalker\"}]"},
               "epg_sources":{"t":"str","v":"[{\"id\":\"e\",\"url\":\"http://h/guide.xml\",\"enabled\":true}]"},
               "favorites":{"t":"str","v":"[\"p1|a|One\\np1::Sport\",\"p1|b|Two\"]"},
-              "hidden_groups":{"t":"s","v":["Kids"]},"locked_groups":{"t":"str","v":"[\"Locked\"]"}}}""",
+              "hidden_groups":{"t":"s","v":["Kids"]},"parental_pin":{"t":"str","v":"1234"},"locked_groups":{"t":"str","v":"[\"Locked\"]"}}}""",
         )!!
         assertEquals(listOf("p1", "p2"), backup.sources.map { it.id })
         assertEquals("http://h/guide.xml", backup.sources[0].epgUrl)
         assertEquals(1, backup.skipped)
-        assertEquals(listOf("p1|a|One", "p1|b|Two"), backup.favourites)
-        assertEquals(setOf("Kids"), backup.hiddenGroups)
-        assertEquals(setOf("Locked"), backup.lockedGroups)
+        assertEquals(listOf("p1|a|One\np1::Sport", "p1|b|Two"), backup.favourites)
+        assertEquals(setOf("Kids"), backup.setup.hiddenGroups)
+        assertEquals(setOf("Locked"), backup.setup.lockedGroups)
         assertNull(NuvioBackup.parse("not json"))
         assertNull(NuvioBackup.parse("""{"data":{"other":{"t":"b","v":true}}}"""))
     }
