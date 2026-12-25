@@ -1,0 +1,415 @@
+package com.leumas.launcher.data.art
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.net.Uri
+import android.util.Log
+import androidx.core.graphics.drawable.toBitmap
+import androidx.palette.graphics.Palette
+import com.leumas.launcher.data.apps.InstalledApp
+import com.leumas.launcher.data.db.AppDao
+import com.leumas.launcher.data.db.AppEntity
+import com.leumas.launcher.data.db.ArtSlot
+import com.leumas.launcher.data.db.ArtworkDao
+import com.leumas.launcher.data.db.ArtworkEntity
+import com.leumas.launcher.data.db.Category
+import com.leumas.launcher.data.settings.LauncherSettings
+import com.leumas.launcher.data.settings.SettingsStore
+import com.leumas.launcher.icons.AppIcons
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import retrofit2.HttpException
+import java.io.File
+import java.io.IOException
+import java.util.Collections
+import java.util.Locale
+
+/** One picture the picker can offer, or the resolver can choose. */
+data class ArtCandidate(
+    val slot: ArtSlot,
+    val url: String,
+    val thumb: String,
+    val width: Int,
+    val height: Int,
+    val source: String,
+)
+
+data class ArtApis(
+    val sgdb: SteamGridDbApi,
+    val wikidata: WikidataApi,
+    val commons: CommonsApi,
+    val google: GoogleImagesApi,
+    val appStore: AppStoreApi,
+    val steam: SteamStoreApi,
+)
+
+/**
+ * Finds, stores and remembers artwork for every app, in three shapes: a 2:3 poster, a wide hero and
+ * a transparent logo.
+ *
+ * Sources, in order, for each shape still missing:
+ *  1. SteamGridDB (needs the user's key): highest rated poster, hero and logo.
+ *  2. Steam's own library art, for games that are on Steam (no key).
+ *  3. Wikidata / Wikimedia Commons: the exact brand logo, found by Play Store package name.
+ *  4. Google Custom Search (optional keys), then the publisher's store artwork.
+ * With none of those the UI draws a Liquid Glass card from the app's own icon.
+ *
+ * Chosen files are saved in the app's own storage, not a cache, so they stay offline and for good.
+ */
+class CoverArtRepository(
+    private val context: Context,
+    private val http: OkHttpClient,
+    private val apis: ArtApis,
+    private val artDao: ArtworkDao,
+    private val appDao: AppDao,
+    private val settings: SettingsStore,
+    private val scope: CoroutineScope,
+) {
+    val artwork = artDao.observe()
+    private val folder = File(context.filesDir, "art").apply { mkdirs() }
+    private val gate = Semaphore(3)
+    private val busy = Collections.synchronizedSet(HashSet<String>())
+    private val country get() = Locale.getDefault().country.ifBlank { "GB" }.lowercase()
+
+    /** Looks up artwork for apps that have none yet, a few at a time. Safe to call often. */
+    fun resolveMissing(apps: List<Pair<InstalledApp, AppEntity>>) {
+        val now = System.currentTimeMillis()
+        apps.filter { (_, saved) -> now - saved.artCheckedAt > RECHECK_MS }.forEach { (app, saved) ->
+            if (!busy.add(app.packageName)) return@forEach
+            scope.launch(Dispatchers.IO) {
+                try {
+                    gate.withPermit { resolve(app, saved) }
+                } finally {
+                    busy.remove(app.packageName)
+                }
+            }
+        }
+    }
+
+    private suspend fun resolve(app: InstalledApp, saved: AppEntity) {
+        if (saved.accent == null) appDao.setAccent(app.packageName, iconAccent(app.packageName))
+        val have = artDao.forApp(app.packageName).filter { File(it.localPath).exists() }
+        val keys = settings.current()
+        val missing = ArtSlot.entries.filter { slot -> have.none { it.slot == slot.name } }.toSet()
+        // Found before the user added a SteamGridDB key: worth one more look there.
+        val upgradable = if (keys.steamGridDbKey.isBlank()) emptySet() else {
+            have.filter { !it.pinned && it.source != SGDB }.map { ArtSlot.valueOf(it.slot) }.toSet()
+        }
+        if (missing.isEmpty() && upgradable.isEmpty()) {
+            appDao.setArtChecked(app.packageName, System.currentTimeMillis())
+            return
+        }
+        val search = Search(app.label, app.packageName, saved.category == Category.GAMING.name, keys)
+        var left = missing
+        for (source in search.sources()) {
+            val wanted = if (source == Source.STEAM_GRID_DB) left + upgradable else left
+            if (wanted.isEmpty()) break
+            val found = search.ask(source)
+            for (slot in wanted) {
+                // The best few, in case the first link is dead.
+                val stored = found.filter { it.slot == slot }.take(3).any { store(app.packageName, it, pinned = false) }
+                if (stored) left = left - slot
+            }
+        }
+        // Offline or a server fault: leave it unchecked, so it's tried again next time.
+        if (!search.failed) appDao.setArtChecked(app.packageName, System.currentTimeMillis())
+    }
+
+    /** Choices for the picker. [query] is what the user typed, or the app's own name. */
+    suspend fun browse(query: String, packageName: String, isGame: Boolean): List<ArtCandidate> = withContext(Dispatchers.IO) {
+        val search = Search(query, packageName, isGame, settings.current(), loose = true)
+        val all = coroutineScope { search.sources().map { source -> async { search.ask(source) } }.awaitAll() }.flatten()
+        if (all.isEmpty() && search.failed) throw IOException("Couldn't reach the artwork services")
+        all.distinctBy { it.slot to it.url }
+    }
+
+    /** Pins artwork the user picked. Returns false when the picture can't be read. */
+    suspend fun pin(packageName: String, candidate: ArtCandidate): Boolean =
+        withContext(Dispatchers.IO) { store(packageName, candidate, pinned = true) }
+
+    suspend fun pinUrl(packageName: String, slot: ArtSlot, url: String): Boolean {
+        val clean = url.trim()
+        if (!clean.startsWith("https://") && !clean.startsWith("http://")) return false
+        return pin(packageName, ArtCandidate(slot, clean, clean, 0, 0, "Your link"))
+    }
+
+    /** Pins a picture from the phone. It's copied, so deleting the original changes nothing. */
+    suspend fun pinLocal(packageName: String, slot: ArtSlot, uri: Uri): Boolean = withContext(Dispatchers.IO) {
+        val bytes = runCatching { context.contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+        bytes != null && save(packageName, slot, bytes, uri.toString(), "Your photo", pinned = true)
+    }
+
+    /** Forgets a pin and looks the app up again. */
+    suspend fun reset(packageName: String) = withContext(Dispatchers.IO) {
+        artDao.forApp(packageName).forEach {
+            artDao.delete(packageName, it.slot)
+            File(it.localPath).delete()
+        }
+        appDao.setAccent(packageName, iconAccent(packageName))
+        appDao.setArtChecked(packageName, 0)
+    }
+
+    suspend fun recheckAll() = appDao.recheckAllArt()
+
+    /** True when SteamGridDB accepts this key. */
+    suspend fun testKey(key: String): Boolean = withContext(Dispatchers.IO) {
+        try {
+            apis.sgdb.search("Bearer ${key.trim()}", "Minecraft").success
+        } catch (e: HttpException) {
+            if (e.code() == 401 || e.code() == 403) false else throw IOException(e)
+        }
+    }
+
+    // ---- storing
+
+    private suspend fun store(packageName: String, art: ArtCandidate, pinned: Boolean): Boolean {
+        val bytes = try {
+            http.newCall(Request.Builder().url(art.url).build()).execute().use { reply ->
+                if (!reply.isSuccessful || reply.body.contentLength() > MAX_BYTES) null
+                else reply.body.source().let { s -> if (s.request(MAX_BYTES + 1)) null else s.readByteArray() }
+            }
+        } catch (e: IOException) {
+            null
+        } catch (e: IllegalArgumentException) { // not a link at all
+            null
+        }
+        return bytes != null && save(packageName, art.slot, bytes, art.url, art.source, pinned)
+    }
+
+    private suspend fun save(
+        packageName: String, slot: ArtSlot, bytes: ByteArray, url: String, source: String, pinned: Boolean,
+    ): Boolean {
+        val size = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, size)
+        if (size.outWidth <= 0 || size.outHeight <= 0) return false
+        val old = artDao.forApp(packageName).firstOrNull { it.slot == slot.name }
+        if (old?.pinned == true && !pinned) return false // pinned while we were downloading
+        // A new name each time, so an image loader never shows the old picture.
+        val file = File(folder, "$packageName-${slot.name.lowercase()}-${System.currentTimeMillis()}")
+        file.writeBytes(bytes)
+        artDao.put(ArtworkEntity(packageName, slot.name, url, file.path, source, pinned, System.currentTimeMillis()))
+        old?.let { File(it.localPath).delete() }
+        if (slot == ArtSlot.GRID) accentOf(file)?.let { appDao.setAccent(packageName, it) }
+        return true
+    }
+
+    private fun accentOf(file: File): Int? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(file.path, bounds)
+        val options = BitmapFactory.Options().apply { inSampleSize = maxOf(1, minOf(bounds.outWidth, bounds.outHeight) / 128) }
+        return BitmapFactory.decodeFile(file.path, options)?.let(::dominantAccent)
+    }
+
+    private fun iconAccent(packageName: String): Int? =
+        AppIcons.load(context, packageName)?.toBitmap(128, 128, Bitmap.Config.ARGB_8888)?.let(::dominantAccent)
+
+    // ---- searching
+
+    private enum class Source { STEAM_GRID_DB, STEAM, WIKIMEDIA, GOOGLE, APP_STORE }
+
+    /** One lookup for one app. [loose] (the picker) shows near matches too, since a person is choosing. */
+    private inner class Search(
+        val label: String, val packageName: String, val isGame: Boolean, val keys: LauncherSettings, val loose: Boolean = false,
+    ) {
+        @Volatile var failed = false
+        private val names = if (loose) listOf(label) + TitleMatch.searchNames(label, packageName) else TitleMatch.searchNames(label, packageName)
+        /** An everyday app must match a game database's title exactly; a game may differ by a subtitle. */
+        private val needed = when { loose -> 0.3; isGame -> 0.6; else -> 0.99 }
+
+        fun sources(): List<Source> = buildList {
+            if (keys.steamGridDbKey.isNotBlank()) add(Source.STEAM_GRID_DB)
+            if (isGame) add(Source.STEAM)
+            add(Source.WIKIMEDIA)
+            if (keys.googleKey.isNotBlank() && keys.googleCx.isNotBlank()) add(Source.GOOGLE)
+            add(Source.APP_STORE)
+        }
+
+        suspend fun ask(source: Source): List<ArtCandidate> = try {
+            when (source) {
+                Source.STEAM_GRID_DB -> steamGridDb()
+                Source.STEAM -> steam()
+                Source.WIKIMEDIA -> wikimedia()
+                Source.GOOGLE -> google()
+                Source.APP_STORE -> appStore()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: HttpException) {
+            Log.w(TAG, "$source answered ${e.code()} for $packageName")
+            if (e.code() == 429 || e.code() >= 500) failed = true
+            emptyList()
+        } catch (e: IOException) {
+            failed = true
+            emptyList()
+        } catch (e: IllegalArgumentException) { // a reply in a shape we don't know
+            Log.w(TAG, "$source sent an unexpected reply for $packageName", e)
+            emptyList()
+        }
+
+        private suspend fun steamGridDb(): List<ArtCandidate> {
+            val auth = "Bearer ${keys.steamGridDbKey}"
+            val game = names.firstNotNullOfOrNull { name ->
+                apis.sgdb.search(auth, name).data.orEmpty()
+                    .map { it to TitleMatch.score(name, it.name) }
+                    .filter { it.second >= needed }
+                    .maxByOrNull { it.second + if (it.first.verified) 0.01 else 0.0 }?.first
+            } ?: return emptyList()
+            fun ranked(images: List<SgdbImage>?, slot: ArtSlot) = images.orEmpty()
+                .sortedWith(
+                    compareByDescending<SgdbImage> { it.language == null || it.language == "en" }
+                        .thenByDescending { it.score + it.upvotes - it.downvotes }
+                        .thenByDescending { it.width },
+                )
+                .take(if (loose) 40 else 3)
+                .map { ArtCandidate(slot, it.url, it.thumb ?: it.url, it.width, it.height, SGDB) }
+            return coroutineScope {
+                val grids = async { ranked(apis.sgdb.grids(auth, game.id).data, ArtSlot.GRID) }
+                val heroes = async { ranked(apis.sgdb.heroes(auth, game.id).data, ArtSlot.HERO) }
+                val logos = async { ranked(apis.sgdb.logos(auth, game.id).data, ArtSlot.LOGO) }
+                grids.await() + heroes.await() + logos.await()
+            }
+        }
+
+        private suspend fun steam(): List<ArtCandidate> {
+            val game = names.firstNotNullOfOrNull { name ->
+                apis.steam.search(name, country).items.filter { it.type == "app" }
+                    .map { it to TitleMatch.score(name, it.name) }
+                    .filter { it.second >= maxOf(needed, 0.9).takeUnless { loose } ?: 0.3 }
+                    .maxByOrNull { it.second }?.first
+            } ?: return emptyList()
+            return steamArt(game.id)
+        }
+
+        /** Steam's library files. Older games lack some, which the download then skips. */
+        private fun steamArt(id: Long): List<ArtCandidate> {
+            val base = "https://shared.steamstatic.com/store_item_assets/steam/apps/$id"
+            return listOf(
+                ArtCandidate(ArtSlot.GRID, "$base/library_600x900_2x.jpg", "$base/library_600x900.jpg", 600, 900, "Steam"),
+                ArtCandidate(ArtSlot.GRID, "$base/library_600x900.jpg", "$base/library_600x900.jpg", 300, 450, "Steam"),
+                ArtCandidate(ArtSlot.HERO, "$base/library_hero.jpg", "$base/library_hero.jpg", 1920, 620, "Steam"),
+                ArtCandidate(ArtSlot.LOGO, "$base/logo.png", "$base/logo.png", 640, 360, "Steam"),
+            )
+        }
+
+        private suspend fun wikimedia(): List<ArtCandidate> {
+            val out = ArrayList<ArtCandidate>()
+            val entity = apis.wikidata.search("haswbstatement:P3418=$packageName").query?.search?.firstOrNull()?.title
+            if (entity != null) {
+                val claims = apis.wikidata.claims(entity).claims
+                if (isGame) claims.text(STEAM_ID)?.toLongOrNull()?.let { out += steamArt(it) }
+                val logos = claims.texts(LOGO)
+                if (logos.isNotEmpty()) {
+                    out += apis.commons.files(logos.take(5).joinToString("|") { "File:$it" }).candidates(ArtSlot.LOGO)
+                }
+                if (loose) claims.texts(IMAGE).takeIf { it.isNotEmpty() }?.let { images ->
+                    out += apis.commons.files(images.take(5).joinToString("|") { "File:$it" }, 1920).candidates(null)
+                }
+            }
+            if (out.none { it.slot == ArtSlot.LOGO } || loose) {
+                val name = names.firstOrNull()
+                if (name != null) {
+                    val pages = apis.commons.search("intitle:\"$name\" logo").query?.pages.orEmpty().sortedBy { it.index }
+                    val wanted = TitleMatch.normalise(name)
+                    val good = pages.filter { page ->
+                        val title = TitleMatch.normalise(page.title.removePrefix("File:").substringBeforeLast('.'))
+                        loose || (title.startsWith(wanted) && "logo" in title && title.length < wanted.length + 14)
+                    }
+                    out += CommonsReply(CommonsPages(good)).candidates(ArtSlot.LOGO)
+                }
+            }
+            if (loose) {
+                out += apis.commons.search(label, 20, 1920).candidates(null)
+            }
+            return out
+        }
+
+        /** [slot] null: whichever shape the picture suits. */
+        private fun CommonsReply.candidates(slot: ArtSlot?): List<ArtCandidate> = query?.pages.orEmpty().mapNotNull { page ->
+            val image = page.imageinfo.firstOrNull() ?: return@mapNotNull null
+            if (!image.mime.startsWith("image/") || image.width <= 0 || image.height <= 0) return@mapNotNull null
+            val transparent = image.mime == "image/svg+xml" || image.mime == "image/png"
+            // Only a file that can be see-through works as a logo; a JPEG would be a white box.
+            if (slot == ArtSlot.LOGO && !transparent) return@mapNotNull null
+            val fits = slot ?: shapeOf(image.width, image.height) ?: return@mapNotNull null
+            if (slot == null && image.width < 900) return@mapNotNull null
+            val url = image.thumbUrl ?: image.url
+            ArtCandidate(fits, url, url, image.thumbWidth.coerceAtLeast(1), image.thumbHeight.coerceAtLeast(1), "Wikimedia")
+        }
+
+        private suspend fun google(): List<ArtCandidate> {
+            val name = names.firstOrNull() ?: return emptyList()
+            suspend fun find(words: String, size: String) =
+                apis.google.search(keys.googleKey, keys.googleCx, "$name $words", size).items
+                    .filter { it.mime != "image/svg+xml" && it.mime != "image/gif" }
+            val posters = find("app poster vertical artwork", "xlarge").filter { it.image.height >= 900 && it.image.height > it.image.width * 1.25 }
+            val heroes = find("brand banner wallpaper", "xxlarge").filter { it.image.width >= 1600 && it.image.width > it.image.height * 1.5 }
+            fun List<GoogleItem>.asArt(slot: ArtSlot) =
+                map { ArtCandidate(slot, it.link, it.image.thumbnailLink ?: it.link, it.image.width, it.image.height, "Google") }
+            return posters.asArt(ArtSlot.GRID) + heroes.asArt(ArtSlot.HERO)
+        }
+
+        private suspend fun appStore(): List<ArtCandidate> {
+            val app = names.firstNotNullOfOrNull { name ->
+                val results = apis.appStore.search(name, country).results
+                results.firstOrNull { it.bundleId.equals(packageName, ignoreCase = true) }
+                    ?: results.map { it to TitleMatch.score(name, it.trackName) }
+                        .filter { it.second >= if (loose) 0.3 else 0.9 }.maxByOrNull { it.second }?.first
+            } ?: return emptyList()
+            // The link's last part is the size: ask for the full-size picture instead of the preview.
+            fun List<String>.big(width: Int, height: Int) = map { it.replaceAfterLast('/', "${width}x${height}bb.jpg") to it }
+            val posters = app.screenshotUrls.filter { it.isPortrait() }.big(1200, 2600)
+                .map { (url, thumb) -> ArtCandidate(ArtSlot.GRID, url, thumb, 1200, 2600, "App Store") }
+            val heroes = (app.ipadScreenshotUrls + app.screenshotUrls).filterNot { it.isPortrait() }.big(2732, 2048)
+                .map { (url, thumb) -> ArtCandidate(ArtSlot.HERO, url, thumb, 2732, 2048, "App Store") }
+            return posters + heroes
+        }
+
+        private fun String.isPortrait(): Boolean {
+            val size = Regex("(\\d+)x(\\d+)").find(substringAfterLast('/')) ?: return true
+            return size.groupValues[2].toInt() > size.groupValues[1].toInt()
+        }
+    }
+
+    private companion object {
+        const val TAG = "CoverArt"
+        const val SGDB = "SteamGridDB"
+        const val RECHECK_MS = 14L * 24 * 3_600_000
+        const val MAX_BYTES = 25L * 1024 * 1024
+        const val LOGO = "P154"
+        const val IMAGE = "P18"
+        const val STEAM_ID = "P1733"
+
+        fun shapeOf(width: Int, height: Int): ArtSlot? = when {
+            height >= width * 1.2 -> ArtSlot.GRID
+            width >= height * 1.4 -> ArtSlot.HERO
+            else -> null
+        }
+
+        fun Map<String, List<JsonObject>>.texts(property: String): List<String> = this[property].orEmpty().mapNotNull { claim ->
+            val value = (claim["mainsnak"] as? JsonObject)?.get("datavalue") as? JsonObject
+            (value?.get("value") as? JsonPrimitive)?.contentOrNull
+        }.asReversed() // the newest logo is usually listed last
+
+        fun Map<String, List<JsonObject>>.text(property: String): String? = texts(property).lastOrNull()
+    }
+}
+
+/** The colour that stands for a picture: lively if it has one, else its most common. */
+fun dominantAccent(bitmap: Bitmap): Int? {
+    val palette = Palette.from(bitmap).maximumColorCount(24).generate()
+    return (palette.vibrantSwatch ?: palette.lightVibrantSwatch ?: palette.darkVibrantSwatch ?: palette.dominantSwatch)?.rgb
+}

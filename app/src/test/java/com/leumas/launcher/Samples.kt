@@ -1,0 +1,59 @@
+package com.leumas.launcher
+
+import android.content.ComponentName
+import com.leumas.launcher.data.apps.InstalledApp
+import com.leumas.launcher.data.db.AppEntity
+import com.leumas.launcher.data.db.Category
+import com.leumas.launcher.data.db.ChannelEntity
+import com.leumas.launcher.data.db.ProgrammeEntity
+import com.leumas.launcher.data.db.WatchingEntity
+import com.leumas.launcher.data.live.Fixture
+import com.leumas.launcher.data.live.GameState
+import com.leumas.launcher.data.live.LEAGUES
+import com.leumas.launcher.data.live.TeamSide
+import com.leumas.launcher.data.media.MeeTubeItem
+import com.leumas.launcher.ui.HomeItem
+import com.leumas.launcher.ui.HomeState
+
+/** Made-up apps and channels for the tests. */
+object Samples {
+    const val NOW = 1_798_142_400_000L
+    private const val MIN = 60_000L
+
+    fun app(name: String, category: Category, accent: Long, opened: Long = 0, sorted: Boolean = false, hidden: Boolean = false, art: String? = null) = HomeItem.App(
+        InstalledApp("test." + name.lowercase().replace(" ", ""), ComponentName("test", name), name, false, category),
+        AppEntity("test." + name.lowercase().replace(" ", ""), category.name, accent = accent.toInt(), lastOpened = opened, triaged = sorted || hidden, categorised = sorted, hidden = hidden),
+        grid = art, gridHasTitle = art != null,
+    )
+
+    fun apps(sorted: Boolean = false, art: (Int) -> String? = { null }) = listOf(
+        app("Star Harbour", Category.GAMING, 0xFF3D6BFF, NOW - 12 * MIN, sorted, art = art(0)),
+        app("Nuvio", Category.MEDIA, 0xFF7C4DFF, NOW - 50 * MIN, sorted, art = art(1)),
+        app("MeeTube", Category.MEDIA, 0xFFFF2D55, NOW - 180 * MIN, sorted, art = art(2)),
+        app("Courier Rush", Category.GAMING, 0xFFFF8A00, 0, sorted, art = art(3)),
+        app("Banking", Category.DAILY, 0xFF00A884, NOW - 1500 * MIN, sorted, art = art(4)),
+        app("Maps", Category.DAILY, 0xFF34A853, 0, sorted, art = art(5)),
+        app("My Files", Category.TOOLS, 0xFFFFC107, 0, sorted, art = art(6)),
+        app("Calculator", Category.TOOLS, 0xFF9E9E9E, 0, sorted, art = art(7)),
+    )
+
+    private fun side(name: String, short: String, colour: Long, score: String?) = TeamSide(name, short, null, colour.toInt(), score)
+
+    fun home(apps: List<HomeItem.App> = apps(sorted = true)) = HomeState(
+        ready = true, apps = apps, recents = apps.filter { it.saved.lastOpened > 0 }, selected = apps.first(), now = NOW,
+        nuvioPackage = "test.nuvio", meeTubePackage = "test.meetube",
+        watching = listOf(HomeItem.Watching(WatchingEntity("1", "test.nuvio", "The Long Winter", "Season 2, Episode 4", null, 31 * MIN, 52 * MIN, NOW), "Nuvio")),
+        channels = listOf("Sport One", "News 24", "Cinema Gold").mapIndexed { i, n ->
+            HomeItem.Channel(
+                ChannelEntity("p|$i|$n", "p", n, null, "UK", "$i", i),
+                ProgrammeEntity("$i", NOW - 30 * MIN, NOW + (20 + i * 15) * MIN, listOf("Boxing Day Build-up", "The Six", "Midnight Express")[i], null, null),
+                ProgrammeEntity("$i", NOW + 50 * MIN, NOW + 90 * MIN, "Up Next", null, null),
+            )
+        },
+        games = listOf(
+            HomeItem.Game(Fixture("1", LEAGUES[0], "Reds v Blues", "North Park", NOW - 60 * MIN, GameState.LIVE, "63'", side("Reds", "RED", 0xFFD71920, "2"), side("Blues", "BLU", 0xFF1D4ED8, "1"))),
+            HomeItem.Game(Fixture("2", LEAGUES[0], "Rovers v United", "The Vale", NOW + 300 * MIN, GameState.UPCOMING, "", side("Rovers", "ROV", 0xFF0F766E, null), side("United", "UTD", 0xFFF59E0B, null))),
+        ),
+        videos = listOf("Building a tiny house", "Live at the lake").mapIndexed { i, t -> HomeItem.Video(MeeTubeItem("abcdefghij$i", t, "A channel", null)) },
+    )
+}

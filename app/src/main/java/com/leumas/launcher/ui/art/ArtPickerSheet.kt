@@ -1,0 +1,160 @@
+package com.leumas.launcher.ui.art
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Info
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.leumas.launcher.data.art.ArtCandidate
+import com.leumas.launcher.data.db.ArtSlot
+import com.leumas.launcher.data.db.Category
+import com.leumas.launcher.ui.HomeState
+import com.leumas.launcher.ui.LauncherViewModel
+import com.leumas.launcher.ui.PickerState
+import com.leumas.launcher.ui.Posture
+import com.leumas.launcher.ui.components.CentredNote
+import com.leumas.launcher.ui.components.GlassField
+import com.leumas.launcher.ui.components.GlassIconButton
+import com.leumas.launcher.ui.components.Pill
+import com.leumas.launcher.ui.components.PosterArt
+import com.leumas.launcher.ui.components.glass
+import com.leumas.launcher.ui.theme.Periwinkle
+
+private val ArtSlot.label get() = when (this) { ArtSlot.GRID -> "Posters"; ArtSlot.HERO -> "Banners"; ArtSlot.LOGO -> "Logos" }
+
+/** Long-press on any app: its artwork first, then everything else about it. */
+@Composable
+fun ArtPickerSheet(picker: PickerState, state: HomeState, posture: Posture, vm: LauncherViewModel) {
+    // The live copy, so a new poster shows here the moment it's saved.
+    val app = (state.apps + state.binned).firstOrNull { it.packageName == picker.app.packageName } ?: picker.app
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let(vm::pinLocal) }
+    var link by remember(picker.app.packageName) { mutableStateOf<String?>(null) }
+    val results = picker.results.filter { it.slot == picker.slot }
+
+    Column(
+        Modifier.fillMaxHeight(if (posture.unfolded) 0.88f else 0.9f).padding(top = 18.dp).navigationBarsPadding().imePadding(),
+        Arrangement.spacedBy(12.dp),
+    ) {
+        Row(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) {
+            PosterArt(app, Modifier.size(58.dp, 87.dp).clip(RoundedCornerShape(12.dp)), caption = false)
+            Column(Modifier.weight(1f)) {
+                Text("Change artwork", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(app.title, style = MaterialTheme.typography.headlineSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            GlassIconButton(Icons.Rounded.Close, "Close", onClick = vm::closeMenu)
+        }
+        Chips {
+            Category.entries.forEach { c -> Pill(c.label, selected = app.category == c) { vm.setCategory(app, c) } }
+        }
+        Chips {
+            Pill("App info", icon = Icons.Rounded.Info) { vm.appInfo(app) }
+            Pill(if (app.saved.hidden) "Put back" else "Bin", icon = Icons.Rounded.VisibilityOff) { vm.bin(app, !app.saved.hidden); vm.closeMenu() }
+            if (!app.app.isSystem) Pill("Uninstall", icon = Icons.Rounded.Delete) { vm.uninstall(app) }
+        }
+        GlassField(
+            picker.query, vm::pickerQuery, "Search for artwork", Modifier.padding(horizontal = 20.dp), Icons.Rounded.Search, action = ImeAction.Search, onDone = vm::findArt,
+        )
+        Chips {
+            ArtSlot.entries.forEach { slot -> Pill(slot.label, selected = picker.slot == slot) { vm.pickerSlot(slot) } }
+            Pill("From phone", icon = Icons.Rounded.Image) { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+            Pill("Paste a link", icon = Icons.Rounded.Link) { link = if (link == null) "" else null }
+            Pill("Reset", icon = Icons.Rounded.Refresh) { vm.resetArt() }
+        }
+        link?.let { text ->
+            Row(Modifier.padding(horizontal = 20.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                GlassField(text, { link = it }, "https://…", Modifier.weight(1f), Icons.Rounded.Link, link = true, onDone = { vm.pinUrl(text) })
+                Pill("Use", selected = true, enabled = text.isNotBlank() && picker.saving == null) { vm.pinUrl(text) }
+            }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                picker.loading -> CircularProgressIndicator(Modifier.align(Alignment.Center), color = Color.White)
+                picker.offline -> CentredNote("Can't reach the artwork services", "Check your connection, then search again.", Modifier.align(Alignment.Center))
+                results.isEmpty() -> CentredNote(
+                    "No ${picker.slot.label.lowercase()} found",
+                    if (state.settings.steamGridDbKey.isBlank()) "Add a free SteamGridDB key in Settings for thousands more, or try another name."
+                    else "Try another name, paste a link, or pick a photo.",
+                    Modifier.align(Alignment.Center),
+                )
+                else -> Results(results, picker, app, vm)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Results(results: List<ArtCandidate>, picker: PickerState, app: com.leumas.launcher.ui.HomeItem.App, vm: LauncherViewModel) {
+    val (min, ratio) = when (picker.slot) { ArtSlot.GRID -> 112.dp to 2f / 3f; ArtSlot.HERO -> 260.dp to 2.4f; ArtSlot.LOGO -> 170.dp to 1.9f }
+    LazyVerticalGrid(
+        GridCells.Adaptive(min), Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(20.dp, 4.dp, 20.dp, 24.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        items(results, key = { it.url }) { art ->
+            val shape = RoundedCornerShape(16.dp)
+            Box(
+                Modifier.fillMaxWidth().aspectRatio(ratio).glass(shape)
+                    .clickable(enabled = picker.saving == null, onClickLabel = "Use this for ${app.title}") { vm.pin(art) },
+            ) {
+                val logo = picker.slot == ArtSlot.LOGO
+                AsyncImage(
+                    art.thumb, "${art.source} artwork, ${art.width} by ${art.height}",
+                    Modifier.fillMaxSize().padding(if (logo) 16.dp else 0.dp), contentScale = if (logo) ContentScale.Fit else ContentScale.Crop,
+                )
+                Text(
+                    art.source, Modifier.align(Alignment.BottomStart).padding(8.dp).clip(RoundedCornerShape(7.dp)).background(Color.Black.copy(alpha = 0.6f)).padding(horizontal = 7.dp, vertical = 3.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                )
+                if (picker.saving == art.url) CircularProgressIndicator(Modifier.align(Alignment.Center), color = Periwinkle)
+            }
+        }
+    }
+}
+
+@Composable
+private fun Chips(content: @Composable () -> Unit) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 20.dp), Arrangement.spacedBy(8.dp)) { content() }
+}

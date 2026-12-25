@@ -1,0 +1,7 @@
+{
+  "name": "Leumas Launcher",
+  "image": "mcr.microsoft.com/devcontainers/java:21-bookworm",
+  "hostRequirements": { "cpus": 4, "memory": "8gb" },
+  "containerEnv": { "ANDROID_HOME": "/home/vscode/android-sdk" },
+  "postCreateCommand": "bash .devcontainer/setup.sh"
+}
