@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.leumas.launcher.data.live.LEAGUES
@@ -193,9 +194,14 @@ private fun ArtSection(state: HomeState, system: SystemHooks, vm: LauncherViewMo
 @Composable
 private fun LiveSection(state: HomeState, live: LiveBrowserState, vm: LauncherViewModel) {
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri -> uri?.let(vm::importBackup) }
-    var adding by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var server by remember { mutableStateOf("") }
+    var user by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     var link by remember { mutableStateOf("") }
     var guide by remember { mutableStateOf("") }
+    val finish = { ok: Boolean -> busy = false; if (ok) { adding = ""; server = ""; user = ""; password = ""; link = ""; guide = "" } }
     val apps = state.apps + state.binned
     val nuvio = apps.firstOrNull { it.packageName == state.nuvioPackage }?.title
     Section("Live TV", if (nuvio != null) "Channels and matches open in $nuvio." else "Nuvio + IPTV isn't installed, so channels can't be opened yet.") {
@@ -220,14 +226,23 @@ private fun LiveSection(state: HomeState, live: LiveBrowserState, vm: LauncherVi
             Pill(if (state.settings.nuvioBackupUri.isBlank()) "Choose backup file" else "Choose another file", selected = state.settings.nuvioBackupUri.isBlank()) {
                 pick.launch(arrayOf("application/json", "application/octet-stream", "text/plain"))
             }
-            Pill("Add a playlist link") { adding = !adding }
+            Pill("Sign in", selected = adding == "login") { adding = if (adding == "login") "" else "login" }
+            Pill("Playlist link", selected = adding == "link") { adding = if (adding == "link") "" else "link" }
             if (live.sources.isNotEmpty()) Pill(if (live.loading) "Refreshing…" else "Refresh", enabled = !live.loading) { vm.refreshLive() }
         }
-        if (adding) {
-            Note("For forks that can't export a backup. Channels then open the app rather than the exact channel.")
+        if (adding.isNotEmpty()) Note("The backup file is better when you have it: with channels added here, Nuvio opens on its home page, not on the channel.")
+        if (adding == "login") {
+            GlassField(server, { server = it }, "Server address, such as http://example.com:8080", link = true, action = ImeAction.Next)
+            GlassField(user, { user = it }, "Username", link = true, action = ImeAction.Next)
+            GlassField(password, { password = it }, "Password", secret = true)
+            Pill(if (busy) "Signing in…" else "Sign in to provider", selected = true, enabled = !busy && server.isNotBlank() && user.isNotBlank() && password.isNotBlank()) {
+                busy = true; vm.signIn(server, user, password, finish)
+            }
+        }
+        if (adding == "link") {
             GlassField(link, { link = it }, "M3U playlist link", link = true)
             GlassField(guide, { guide = it }, "XMLTV guide link (optional)", link = true)
-            Pill("Add", selected = true, enabled = link.startsWith("http")) { vm.addPlaylist(link, guide); adding = false; link = ""; guide = "" }
+            Pill(if (busy) "Adding…" else "Add", selected = true, enabled = !busy && link.trim().startsWith("http")) { busy = true; vm.addPlaylist(link, guide, finish) }
         }
         live.sources.forEach { source ->
             Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {

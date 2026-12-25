@@ -2,8 +2,6 @@ package com.leumas.launcher.data.live
 
 import android.content.Context
 import android.net.Uri
-import android.util.JsonReader
-import android.util.JsonToken
 import android.util.Log
 import com.leumas.launcher.data.db.ChannelEntity
 import com.leumas.launcher.data.db.ProgrammeEntity
@@ -17,22 +15,19 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
-import okhttp3.Request
-import java.io.BufferedInputStream
 import java.io.IOException
-import java.io.InputStream
 import java.util.UUID
-import java.util.zip.GZIPInputStream
 
 /** Live channels and what's on, from the same playlists Nuvio + IPTV uses. */
 class LiveTvRepository(
     private val context: Context,
-    private val http: OkHttpClient,
+    http: OkHttpClient,
     private val dao: TvDao,
     private val settings: SettingsStore,
 ) {
+    private val tv = TvHttp(http)
+    private val xtream = XtreamClient(tv)
     val sources = dao.observeSources()
     val channelCount = dao.observeCount()
     fun homeChannels() = dao.observeHome(HOME_CHANNELS)
@@ -49,12 +44,12 @@ class LiveTvRepository(
         if (backup.sources.isEmpty()) return@withContext "That backup has no M3U or Xtream playlists in it"
         settings.update { it.copy(nuvioBackupUri = uri.toString(), nuvioBackupStamp = 0) }
         refresh(force = true)
-        val failed = dao.sources().count { it.synced && it.error != null }
+        val failed = dao.sources().filter { it.synced && it.error != null }
         buildString {
             append("Synced ${backup.sources.size} playlist${if (backup.sources.size == 1) "" else "s"}")
             if (backup.favourites.isNotEmpty()) append(" and ${backup.favourites.size} favourites")
-            if (failed > 0) append(". $failed couldn't be loaded")
-            if (backup.skipped > 0) append(". ${backup.skipped} of a type the launcher can't read")
+            failed.forEach { append("\n${it.name}: ${it.error}") }
+            if (backup.skipped > 0) append("\n${backup.skipped} more of a type the launcher can't read")
         }
     }
 
@@ -62,14 +57,27 @@ class LiveTvRepository(
         context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
     }.getOrNull()?.let(NuvioBackup::parse)
 
-    suspend fun addPlaylist(name: String, url: String, guide: String) {
-        dao.putSource(
-            TvSourceEntity(
-                id = UUID.randomUUID().toString(), name = name.ifBlank { "Playlist" }, m3uUrl = url.trim(), xtreamServer = "",
-                xtreamUser = "", xtreamPass = "", userAgent = "", epgUrl = guide.trim(), synced = false,
-            ),
-        )
+    /** Adds a playlist link; null when it worked, else why not. */
+    suspend fun addPlaylist(url: String, guide: String): String? = add(source("Playlist", guide).copy(m3uUrl = url.trim()))
+
+    /** Signs in to an account with a server, username and password; null when it worked, else why not. */
+    suspend fun signIn(server: String, user: String, password: String): String? {
+        val base = XtreamClient.server(server) ?: return "That server address isn't valid"
+        return add(source(base.substringAfter("://"), "").copy(xtreamServer = base, xtreamUser = user.trim(), xtreamPass = password.trim()))
+    }
+
+    private fun source(name: String, guide: String) = TvSourceEntity(
+        id = UUID.randomUUID().toString(), name = name, m3uUrl = "", xtreamServer = "", xtreamUser = "", xtreamPass = "",
+        userAgent = "", epgUrl = guide.trim(), synced = false,
+    )
+
+    private suspend fun add(source: TvSourceEntity): String? {
+        dao.putSource(source)
         refresh(force = true)
+        // Gone already when Nuvio's backup turned out to bring the same account.
+        val problem = dao.sources().firstOrNull { it.id == source.id }?.error ?: return null
+        removeSource(source.id)
+        return problem
     }
 
     suspend fun removeSource(id: String) {
@@ -103,7 +111,7 @@ class LiveTvRepository(
         }
         val now = System.currentTimeMillis()
         val sources = dao.sources()
-        val keys = ChannelKeys() // shared, as in the fork: a repeat in a second playlist gets "#2" too
+        val keys = ChannelKeys() // shared, as in Nuvio + IPTV: a repeat in a second playlist gets "#2" too
         // A newly exported backup brings its own favourites and recents; between exports, what was
         // changed in the launcher stands.
         val stamp = backup?.hashCode() ?: 0
@@ -130,14 +138,17 @@ class LiveTvRepository(
                     )
                 }
                 dao.replaceChannels(source.id, rows)
-                dao.putSource(source.copy(lastUpdated = now, error = if (rows.isEmpty()) "No live channels in it" else null))
+                dao.putSource(source.copy(lastUpdated = now, error = if (entries.isEmpty()) "There are no live channels in it." else null))
             } catch (e: IOException) {
                 Log.w(TAG, "Playlist failed: ${e.javaClass.simpleName}") // never the link: it holds the login
-                dao.putSource(source.copy(error = "Couldn't be loaded"))
+                dao.putSource(source.copy(error = SourceProblem.of(e)))
             } catch (e: IllegalStateException) {
-                dao.putSource(source.copy(error = "Sent something that isn't a channel list"))
+                dao.putSource(source.copy(error = SourceProblem.of(e)))
             }
         }
+        // An account signed in to here gives way to the same one from Nuvio, whose channels open directly.
+        val (synced, own) = dao.sources().filter { it.xtreamServer.isNotBlank() }.partition { it.synced }
+        for (mine in own) if (synced.any { it.error == null && it.lastUpdated > 0 && it.xtreamUser.trim() == mine.xtreamUser && mine.xtreamServer in XtreamClient.servers(it) }) removeSource(mine.id)
         if (newBackup) settings.update { s ->
             val leagues = LEAGUES.map { it.id }.filter { it in backup!!.leagues }
             s.copy(nuvioBackupStamp = stamp, teams = backup!!.teams.ifEmpty { s.teams }, leagues = s.leagues + leagues)
@@ -153,71 +164,20 @@ class LiveTvRepository(
     private var lastGuide = 0L
 
     private fun load(source: TvSourceEntity): Pair<List<M3uEntry>, List<String>> {
-        if (source.xtreamServer.isNotBlank()) return xtream(source) to emptyList()
-        return open(source.m3uUrl, source.userAgent) { M3uParser.parse(it.bufferedReader()) }.let { it.entries to it.guideUrls }
-    }
-
-    private fun xtreamUrl(source: TvSourceEntity, file: String, action: String? = null): String {
-        val base = source.xtreamServer.trim().trimEnd('/').let { if (it.startsWith("http")) it else "http://$it" }
-        val url = "$base/$file".toHttpUrlOrNull() ?: throw IOException("Bad server address")
-        return url.newBuilder().addQueryParameter("username", source.xtreamUser.trim()).addQueryParameter("password", source.xtreamPass.trim())
-            .apply { action?.let { addQueryParameter("action", it) } }.build().toString()
-    }
-
-    private fun xtream(source: TvSourceEntity): List<M3uEntry> {
-        val groups = HashMap<String, String>()
-        open(xtreamUrl(source, "player_api.php", "get_live_categories"), source.userAgent) { input ->
-            objects(input) { o -> o["category_id"]?.let { groups[it] = o["category_name"].orEmpty() } }
-        }
-        val out = ArrayList<M3uEntry>()
-        open(xtreamUrl(source, "player_api.php", "get_live_streams"), source.userAgent) { input ->
-            objects(input) { o ->
-                val name = o["name"].orEmpty().replace("\n", " ").trim()
-                if (name.isNotEmpty()) out += M3uEntry(
-                    name = name,
-                    tvgId = o["epg_channel_id"]?.replace("\"", "'")?.trim()?.ifEmpty { null },
-                    logo = o["stream_icon"]?.trim()?.ifEmpty { null },
-                    group = groups[o["category_id"]].orEmpty().split(';').first().trim().ifEmpty { "Uncategorized" },
-                    url = "",
-                )
-            }
-        }
-        return out
-    }
-
-    /** Reads a big JSON array one flat object at a time. */
-    private fun objects(input: InputStream, each: (Map<String, String>) -> Unit) {
-        JsonReader(input.bufferedReader()).use { json ->
-            json.isLenient = true
-            check(json.peek() == JsonToken.BEGIN_ARRAY) { "Not a list" }
-            json.beginArray()
-            while (json.hasNext()) {
-                val row = HashMap<String, String>()
-                json.beginObject()
-                while (json.hasNext()) {
-                    val key = json.nextName()
-                    when (json.peek()) {
-                        JsonToken.STRING, JsonToken.NUMBER -> row[key] = json.nextString()
-                        else -> json.skipValue()
-                    }
-                }
-                json.endObject()
-                each(row)
-            }
-            json.endArray()
-        }
+        if (source.xtreamServer.isNotBlank()) return xtream.channels(source) to emptyList()
+        return tv.open(source.m3uUrl, source.userAgent) { M3uParser.parse(it.bufferedReader()) }.let { it.entries to it.guideUrls }
     }
 
     private suspend fun loadGuide(sources: List<TvSourceEntity>, embedded: List<String>, now: Long) {
         val wanted = (dao.savedGuideIds() + dao.firstGuideIds(HOME_CHANNELS)).mapTo(HashSet()) { it.trim().lowercase() }
         if (wanted.isEmpty()) return
         val links = sources.flatMap { s ->
-            listOfNotNull(s.epgUrl.ifBlank { null }, if (s.xtreamServer.isNotBlank()) runCatching { xtreamUrl(s, "xmltv.php") }.getOrNull() else null)
-        } + embedded
+            listOfNotNull(s.epgUrl.ifBlank { null }?.let { it to "" }, if (s.xtreamServer.isNotBlank()) XtreamClient.guide(s)?.let { it to s.userAgent } else null)
+        } + embedded.map { it to "" }
         dao.dropOldProgrammes(now)
-        for (link in links.distinct()) {
+        for ((link, agent) in links.distinct()) {
             try {
-                open(link, "") { input ->
+                tv.open(link, agent) { input ->
                     val batch = ArrayList<ProgrammeEntity>()
                     fun flush() {
                         if (batch.isNotEmpty()) runBlocking { dao.insertProgrammes(batch.toList()) }
@@ -234,20 +194,6 @@ class LiveTvRepository(
             } catch (e: org.xmlpull.v1.XmlPullParserException) {
                 Log.w(TAG, "Guide isn't valid XMLTV")
             }
-        }
-    }
-
-    private fun <T> open(url: String, userAgent: String, read: (InputStream) -> T): T {
-        val link = url.toHttpUrlOrNull() ?: throw IOException("Bad link")
-        val request = Request.Builder().url(link).apply { if (userAgent.isNotBlank()) header("User-Agent", userAgent) }.build()
-        return http.newCall(request).execute().use { reply ->
-            if (!reply.isSuccessful) throw IOException("HTTP ${reply.code}")
-            val input = BufferedInputStream(reply.body.byteStream())
-            // .gz guides are often served without saying so.
-            input.mark(2)
-            val zipped = input.read() == 0x1f && input.read() == 0x8b
-            input.reset()
-            read(if (zipped) GZIPInputStream(input) else input)
         }
     }
 

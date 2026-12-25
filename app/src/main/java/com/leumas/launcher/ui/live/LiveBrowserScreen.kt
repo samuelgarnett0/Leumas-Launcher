@@ -63,7 +63,7 @@ fun LiveBrowserScreen(live: LiveBrowserState, state: HomeState, posture: Posture
             )
             Row(Modifier.align(Alignment.CenterHorizontally), Arrangement.spacedBy(10.dp)) {
                 Pill("Choose backup file", selected = true) { pick.launch(arrayOf("application/json", "application/octet-stream", "text/plain")) }
-                Pill("Use a link") { vm.show(Overlay.Settings) }
+                Pill("Sign in or use a link") { vm.show(Overlay.Settings) }
             }
             return@Column
         }

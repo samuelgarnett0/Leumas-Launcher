@@ -50,8 +50,9 @@ data class NuvioBackup(
             val sources = nested("playlists").orEmpty().mapNotNull { it as? JsonObject }.mapNotNull { p ->
                 if (p.text("enabled") == "false" || p.text("importLive") == "false") return@mapNotNull null
                 val m3u = p.text("url")
-                val server = p.text("xtreamServer")
-                if (p.text("sourceType") == "stalker" || p.text("addonCatalog").isNotBlank() || (m3u.isBlank() && server.isBlank())) {
+                val kind = p.text("sourceType").ifBlank { p.text("providerKind") }
+                val server = if (kind == "m3u") "" else p.text("xtreamServer")
+                if (kind == "stalker" || p["stalkerConfig"] is JsonObject || p.text("addonCatalog").isNotBlank() || (m3u.isBlank() && server.isBlank())) {
                     skipped++
                     return@mapNotNull null
                 }
@@ -64,6 +65,7 @@ data class NuvioBackup(
                     xtreamPass = p.text("xtreamPassword"),
                     userAgent = p.text("userAgent").ifBlank { p.text("fallbackUserAgent") },
                     epgUrl = guideUrl,
+                    backupServers = (p["xtreamBackupHosts"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.joinToString("\n"),
                     synced = true,
                 )
             }

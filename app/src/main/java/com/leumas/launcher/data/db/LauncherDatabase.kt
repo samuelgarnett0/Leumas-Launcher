@@ -128,8 +128,8 @@ interface WatchingDao {
         AppEntity::class, ArtworkEntity::class, TvSourceEntity::class,
         ChannelEntity::class, ProgrammeEntity::class, WatchingEntity::class,
     ],
-    version = 2,
-    autoMigrations = [AutoMigration(from = 1, to = 2)], // 2: favourite and renamed apps
+    version = 3,
+    autoMigrations = [AutoMigration(from = 1, to = 2), AutoMigration(from = 2, to = 3)], // 2: favourite and renamed apps. 3: backup servers
 )
 abstract class LauncherDatabase : RoomDatabase() {
     abstract fun apps(): AppDao

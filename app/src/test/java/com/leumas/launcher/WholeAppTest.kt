@@ -16,6 +16,10 @@ import androidx.compose.ui.test.junit4.createEmptyComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onLast
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTouchInput
@@ -138,6 +142,15 @@ class WholeAppTest {
         vm.show(Overlay.FolderEdit(id)); vm.deleteFolder(id)
         until { vm.state.value.settings.folders.isEmpty() }
         assertEquals(Overlay.None, vm.overlay.value)
+    }
+
+    @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `a TV account can be typed in`() {
+        vm.show(Overlay.Settings); compose.waitForIdle()
+        compose.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToNode(hasText("Live TV"))
+        compose.onNodeWithText("Sign in").performScrollTo().performClick()
+        compose.onNodeWithContentDescription("Username").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Sign in to provider").performScrollTo().assertIsDisplayed()
+        shoot("app-sign-in")
     }
 
     @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `a row of widgets is added, sized and removed`() {

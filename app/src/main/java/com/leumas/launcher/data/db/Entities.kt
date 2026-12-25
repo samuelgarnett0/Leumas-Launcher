@@ -51,7 +51,7 @@ data class ArtworkEntity(
 
 @Entity(tableName = "tv_sources")
 data class TvSourceEntity(
-    /** The fork's own playlist id when synced from its backup: channel links depend on it. */
+    /** Nuvio + IPTV's own playlist id when synced from its backup: channel links depend on it. */
     @PrimaryKey val id: String,
     val name: String,
     val m3uUrl: String,
@@ -63,6 +63,8 @@ data class TvSourceEntity(
     val synced: Boolean,
     val lastUpdated: Long = 0,
     val error: String? = null,
+    /** Other addresses for the same account, one a line. */
+    @ColumnInfo(defaultValue = "") val backupServers: String = "",
 )
 
 @Entity(tableName = "tv_channels", indices = [Index("name"), Index("favourite"), Index("recent")])

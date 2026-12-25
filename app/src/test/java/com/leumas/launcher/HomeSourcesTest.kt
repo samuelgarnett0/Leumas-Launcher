@@ -172,10 +172,10 @@ class HomeSourcesTest {
     }
 
     /** Someone updating from the first version keeps what they sorted. */
-    @Test fun `the first version's database is upgraded`() = runBlocking {
+    @Test fun `older databases are upgraded`() = listOf(1, 2).forEach { version -> runBlocking {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val file = context.getDatabasePath("launcher.db").apply { parentFile!!.mkdirs(); delete() }
-        val schema = json.parseToJsonElement(File("schemas/com.leumas.launcher.data.db.LauncherDatabase/1.json").readText())
+        val schema = json.parseToJsonElement(File("schemas/com.leumas.launcher.data.db.LauncherDatabase/$version.json").readText())
         fun kotlinx.serialization.json.JsonElement.at(key: String) = (this as kotlinx.serialization.json.JsonObject).getValue(key)
         fun kotlinx.serialization.json.JsonElement.text() = (this as kotlinx.serialization.json.JsonPrimitive).content
         SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
@@ -186,12 +186,14 @@ class HomeSourcesTest {
             }
             (schema.at("database").at("setupQueries") as kotlinx.serialization.json.JsonArray).forEach { db.execSQL(it.text()) }
             db.execSQL("INSERT INTO apps (packageName, category, hidden, triaged, categorised, lastOpened, launchCount, artCheckedAt) VALUES ('a.b', 'GAMING', 0, 1, 1, 5, 3, 0)")
-            db.version = 1
+            db.execSQL("INSERT INTO tv_sources (id, name, m3uUrl, xtreamServer, xtreamUser, xtreamPass, userAgent, epgUrl, synced, lastUpdated) VALUES ('p', 'TV', '', 's', 'u', 'p', '', '', 1, 0)")
+            db.version = version
         }
         val db = LauncherDatabase.open(context)
         val app = db.apps().get("a.b")!!
         assertEquals("GAMING", app.category)
         assertEquals(false, app.favourite)
+        assertEquals("", db.tv().sources().single().backupServers)
         db.close()
-    }
+    } }
 }

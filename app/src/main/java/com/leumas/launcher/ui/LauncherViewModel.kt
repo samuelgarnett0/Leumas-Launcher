@@ -423,7 +423,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun toggleFavourite(channel: ChannelEntity) { viewModelScope.launch { c.liveTv.toggleFavourite(channel) } }
     fun refreshLive() { viewModelScope.launch { c.liveTv.refresh(force = true) } }
     fun removeSource(id: String) { viewModelScope.launch { c.liveTv.removeSource(id) } }
-    fun addPlaylist(url: String, guide: String) { viewModelScope.launch { c.liveTv.addPlaylist("", url, guide) } }
+    /** Adds a playlist or an account, says how it went, and tells the form whether it can close. */
+    fun addPlaylist(url: String, guide: String, done: (Boolean) -> Unit) = addSource(done) { c.liveTv.addPlaylist(url, guide) }
+    fun signIn(server: String, user: String, password: String, done: (Boolean) -> Unit) = addSource(done) { c.liveTv.signIn(server, user, password) }
+
+    private fun addSource(done: (Boolean) -> Unit, add: suspend () -> String?) {
+        viewModelScope.launch {
+            val problem = add()
+            say(problem ?: "Channels added")
+            done(problem == null)
+        }
+    }
 
     fun importBackup(uri: Uri) {
         runCatching {

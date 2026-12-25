@@ -1,0 +1,123 @@
+package com.leumas.launcher
+
+import android.content.Context
+import android.net.Uri
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import com.leumas.launcher.data.db.LauncherDatabase
+import com.leumas.launcher.data.live.LiveTvRepository
+import com.leumas.launcher.data.live.XtreamClient
+import com.leumas.launcher.data.settings.SettingsStore
+import kotlinx.coroutines.runBlocking
+import okhttp3.HttpUrl
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import java.io.File
+import java.net.UnknownHostException
+
+/** Accounts with a server, username and password, against a pretend provider. */
+@RunWith(RobolectricTestRunner::class)
+class SignInTest {
+    private val context = ApplicationProvider.getApplicationContext<Context>()
+    private val db = Room.inMemoryDatabaseBuilder(context, LauncherDatabase::class.java).allowMainThreadQueries().build()
+    private val asked = ArrayList<HttpUrl>()
+    private val agents = HashSet<String?>()
+    private var provider: (HttpUrl) -> Pair<Int, String> = ::good
+    private val http = OkHttpClient.Builder().addInterceptor { chain ->
+        val url = chain.request().url
+        synchronized(asked) { asked += url; agents += chain.request().header("User-Agent") }
+        val (code, body) = provider(url)
+        Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(code).message("").body(body.toResponseBody()).build()
+    }.build()
+    private val settings = SettingsStore(context)
+    private val tv = LiveTvRepository(context, http, db.tv(), settings)
+
+    @Before fun fresh() = runBlocking { settings.update { it.copy(nuvioBackupUri = "", nuvioBackupStamp = 0) } }
+    @After fun close() = db.close()
+
+    private fun good(url: HttpUrl): Pair<Int, String> = when (url.queryParameter("action")) {
+        "get_live_categories" -> 200 to """[{"category_id":"4","category_name":"Sport"}]"""
+        "get_live_streams" -> 200 to """[{"stream_id":9,"name":"Sport One","epg_channel_id":"s1","stream_icon":null,"category_id":"4","extra":[1]},{"stream_id":10,"name":"News"}]"""
+        else -> if (url.encodedPath.endsWith("player_api.php")) 200 to """{"user_info":{"auth":1,"status":"Active","exp_date":null},"server_info":{}}""" else 404 to ""
+    }
+
+    private fun backup(server: String, more: String = "") = File(context.cacheDir, "backup.json").run {
+        val playlists = """[{"id":"p1","name":"My TV","url":"","enabled":true,"xtreamServer":"$server","xtreamUsername":"me","xtreamPassword":"a&b c"$more}]"""
+        writeText("""{"format":1,"data":{"playlists":{"t":"str","v":${org.json.JSONObject.quote(playlists)}}}}""")
+        Uri.fromFile(this)
+    }
+
+    @Test fun `an account in the backup loads, with the login intact`() = runBlocking {
+        assertEquals("Synced 1 playlist", tv.importBackup(backup("http://tv.example:8080")))
+        assertEquals(listOf("Sport One", "News"), db.tv().search("").map { it.name }.sortedDescending())
+        assertTrue(asked.all { it.queryParameter("username") == "me" && it.queryParameter("password") == "a&b c" && it.port == 8080 })
+        assertFalse("Named as an app providers don't know", agents.any { it!!.contains("Leumas") })
+    }
+
+    @Test fun `pasted links, spare servers, numbered lists and missing groups all still load`() = runBlocking {
+        provider = { url ->
+            when {
+                url.host == "down.example" -> throw UnknownHostException()
+                url.queryParameter("action") == "get_live_categories" -> 500 to ""
+                url.queryParameter("action") == "get_live_streams" -> 200 to """{"0":{"stream_id":"9","name":"Sport One"},"1":{"stream_id":"10"}}"""
+                else -> good(url)
+            }
+        }
+        assertEquals("Synced 1 playlist", tv.importBackup(backup("down.example:80/get.php?username=me&type=m3u", ""","xtreamBackupHosts":["http://up.example/tv/"]""")))
+        assertEquals(setOf("Sport One", "Channel 10"), db.tv().search("").map { it.name }.toSet())
+        assertTrue(asked.any { it.toString().startsWith("http://up.example/tv/player_api.php?") })
+    }
+
+    @Test fun `the plain playlist is used when the account page is missing`() = runBlocking {
+        provider = { if (it.encodedPath == "/get.php") 200 to "#EXTM3U\n#EXTINF:-1,Sport One\nhttp://x/live/me/p/9.ts\n" else 404 to "" }
+        assertNull(tv.signIn("tv.example", "me", "p"))
+        assertEquals("Sport One", db.tv().search("").single().name)
+    }
+
+    @Test fun `a failure says why`() = runBlocking {
+        suspend fun why(answer: (HttpUrl) -> Pair<Int, String>): String {
+            provider = answer
+            return tv.importBackup(backup("http://tv.example"))
+        }
+        assertTrue(why { 200 to """{"user_info":{"auth":0}}""" }.contains("My TV: The provider says the username or password is wrong."))
+        assertTrue(why { 200 to """{"user_info":{"auth":1,"status":"Active","exp_date":"1000000000"}}""" }.contains("ran out on 2001-09-0"))
+        assertTrue(why { 200 to """{"user_info":{"auth":1,"status":"Banned"}}""" }.contains("\"Banned\""))
+        assertTrue(why { 403 to "" }.contains("error 403"))
+        assertTrue(why { throw UnknownHostException("tv.example") }.contains("couldn't be found"))
+        assertTrue(why { 200 to "<html>Blocked</html>" }.contains("isn't a channel list"))
+        assertFalse(db.tv().sources().single().error!!.contains("a&b"))
+    }
+
+    @Test fun `a failed sign-in leaves nothing, and Nuvio's copy replaces one made here`() = runBlocking {
+        provider = { 200 to """{"user_info":{"auth":0}}""" }
+        assertEquals("The provider says the username or password is wrong.", tv.signIn("tv.example", "me", "x"))
+        assertTrue(db.tv().sources().isEmpty())
+        assertEquals("That server address isn't valid", tv.signIn("http://", "me", "x"))
+        provider = ::good
+        assertNull(tv.signIn("tv.example:80/c/", "me", "a&b c"))
+        assertEquals(2, db.tv().search("").size)
+        tv.importBackup(backup("http://tv.example"))
+        assertEquals("p1", db.tv().sources().single().id)
+        assertEquals(2, db.tv().search("").size)
+    }
+
+    @Test fun `server addresses are cleaned`() {
+        mapOf(
+            " tv.example:8080/ " to "http://tv.example:8080", "HTTPS://TV.example/get.php?username=a&password=b" to "https://tv.example",
+            "http://tv.example/iptv/player_api.php" to "http://tv.example/iptv", "http://tv.example/live/a/b/1.ts" to "http://tv.example",
+            "http://my\u2013tv.example/c/" to "http://my-tv.example",
+        ).forEach { (typed, server) -> assertEquals(server, XtreamClient.server(typed)) }
+        assertNull(XtreamClient.server("  "))
+    }
+}

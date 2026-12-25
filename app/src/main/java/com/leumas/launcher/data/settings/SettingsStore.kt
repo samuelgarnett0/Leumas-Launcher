@@ -24,7 +24,7 @@ data class LauncherSettings(
     /** Chosen by hand; blank means find it automatically. */
     val nuvioPackage: String = "",
     val meeTubePackage: String = "",
-    /** The fork's exported backup file (a content:// link we may read again later). */
+    /** Nuvio + IPTV's exported backup file (a content:// link we may read again later). */
     val nuvioBackupUri: String = "",
     /** Tells a newly exported backup from the one already read. */
     val nuvioBackupStamp: Int = 0,

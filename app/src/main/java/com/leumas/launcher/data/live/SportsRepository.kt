@@ -74,7 +74,7 @@ data class League(val id: String, val name: String, val homeFirst: Boolean = tru
     val hasTeams get() = id.substringBefore('/') !in setOf("racing", "mma", "golf", "tennis")
 }
 
-/** League ids are the fork's own, since they're part of its game links. */
+/** League ids are Nuvio + IPTV's own, since they're part of its game links. */
 val LEAGUES = listOf(
     League("soccer/eng.1", "Premier League"), League("soccer/eng.2", "Championship"),
     League("soccer/eng.fa", "FA Cup"), League("soccer/eng.league_cup", "Carabao Cup"),
@@ -97,7 +97,7 @@ data class Fixture(
     val espnId: String, val league: League, val title: String, val venue: String?, val start: Long,
     val state: GameState, val status: String, val first: TeamSide?, val second: TeamSide?,
 ) {
-    /** The id the fork gives this game. */
+    /** The id Nuvio + IPTV gives this game. */
     val nuvioId: String get() = "espn:${league.id}:$espnId"
 
     fun has(teams: Set<String>): Boolean {
