@@ -24,6 +24,8 @@ import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToIndex
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.click
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.test.swipeLeft
 import androidx.compose.ui.test.swipeRight
@@ -42,6 +44,7 @@ import com.leumas.launcher.data.settings.RowSize
 import com.leumas.launcher.ui.LauncherViewModel
 import com.leumas.launcher.ui.Overlay
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTouchInput
 import androidx.compose.ui.unit.dp
 import com.leumas.launcher.data.settings.CardNames
@@ -266,6 +269,11 @@ class WholeAppTest {
         compose.waitForIdle(); compose.onNodeWithText("Binder").performScrollTo().performClick()
         until { vm.state.value.settings.folders.single().cover == Folder.BINDER }
         settle(); shoot("folder-card-$tag")
+        compose.onNodeWithContentDescription("How far the cards poke out").performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.SetProgress) { it(0f) }
+        until { vm.state.value.settings.folders.single().depth == 0 }
+        compose.onNodeWithContentDescription("How far the cards poke out").performTouchInput { click(center) }
+        until { vm.state.value.settings.folders.single().depth!! in 28..35 }
+        settle(); shoot("folder-depth-$tag")
         compose.onNodeWithText("Search the web").performScrollTo().performClick(); compose.waitForIdle()
         compose.onNodeWithText("Google Images").assertExists()
         vm.folderPicture(id, "data:image/svg+xml,%3Csvg viewBox='0 0 6 9'%3E%3Cpath fill='%23d97757' d='M0 0h6v9H0z'/%3E%3C/svg%3E")
@@ -276,7 +284,7 @@ class WholeAppTest {
         vm.deleteFolder(id); vm.arrange("FAVOURITES", emptyList())
         until { vm.state.value.settings.folders.isEmpty() && order().isEmpty() }
         vm.show(Overlay.Settings); compose.waitForIdle()
-        compose.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToNode(hasText("Names under the cards")); settle(); shoot("settings-rows-$tag")
+        compose.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToNode(hasText("Names on poster and square cards")); settle(); shoot("settings-rows-$tag")
         compose.onNodeWithText("Never").performScrollTo().performClick()
         until { vm.state.value.settings.rows.all { it.names == CardNames.NEVER } }
     }

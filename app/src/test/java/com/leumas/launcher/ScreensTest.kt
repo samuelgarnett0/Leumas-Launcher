@@ -121,6 +121,15 @@ class ScreensTest {
         }
     }
 
+    /** This very moment, mid-movement. */
+    private fun still(name: String) {
+        val view = compose.activity.window.decorView
+        val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
+        PixelCopy.request(compose.activity.window, bitmap, { assertEquals(PixelCopy.SUCCESS, it) }, Handler(Looper.getMainLooper()))
+        org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
+        File("build/screens/$name.png").apply { parentFile!!.mkdirs() }.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+    }
+
     private fun shoot(name: String) {
         repeat(12) { // pictures load on other threads
             compose.waitForIdle()
@@ -229,15 +238,31 @@ class ScreensTest {
         val home = Samples.home(Samples.apps(sorted = true, art = { if (it == 4) null else art(it * 2) }))
         val inside = home.apps.map { it.packageName }
         val folders = listOf(
-            Folder("f1", "Streaming", "MEDIA", apps = inside.take(5), cover = Folder.BINDER), Folder("f2", "Money", "DAILY", apps = inside.slice(1..3), cover = Folder.BINDER),
+            Folder("f1", "Streaming", "MEDIA", apps = inside.take(5), cover = Folder.BINDER, most = 3, depth = 24), Folder("f2", "Money", "DAILY", apps = inside.slice(1..3), cover = Folder.BINDER),
             Folder("f3", "My picture", "DAILY", apps = inside.slice(4..4), cover = art(2)!!), Folder("f4", "Icons", "DAILY", apps = inside.take(4)),
         )
-        val state = home.copy(settings = home.settings.copy(folders = folders, rows = listOf(HomeRow(RowKind.MEDIA), HomeRow(RowKind.DAILY), HomeRow(RowKind.NEW_RELEASES, names = CardNames.NEEDED), HomeRow(RowKind.TOOLS, names = CardNames.NEVER))))
+        val state = home.copy(settings = home.settings.copy(folders = folders, rows = listOf(HomeRow(RowKind.MEDIA), HomeRow(RowKind.DAILY, nameOnCard = unfolded), HomeRow(RowKind.NEW_RELEASES, nameOnCard = true), HomeRow(RowKind.TOOLS, names = CardNames.NEVER))))
         show(state) { HomeScreen(state, Posture(unfolded), actions, emptyFlow(), true) }
         compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(1)
         shoot("binder-$name")
+        // A tap spreads the stack along the row; its apps are then ordinary cards.
+        val second = home.apps[2].title
+        compose.onAllNodes(hasContentDescription(second)).assertCountEquals(0)
+        compose.mainClock.autoAdvance = false
         compose.onNodeWithContentDescription("Money, folder").performClick()
-        assertEquals("Money", opened.single().title)
+        compose.mainClock.advanceTimeBy(130); compose.mainClock.autoAdvance = true.also { still("binder-$name-moving") }
+        shoot("binder-$name-open")
+        compose.onNodeWithContentDescription(second).performClick()
+        assertEquals(second, opened.single().title)
+        // Another stack puts the first one back.
+        compose.onNodeWithContentDescription("Streaming, folder").performClick(); compose.waitForIdle()
+        compose.onNodeWithContentDescription("Money, folder").assertExists()
+        compose.onNodeWithContentDescription("Restack Streaming").assertExists()
+        compose.onNodeWithContentDescription("Restack Money").assertDoesNotExist()
+        // So does moving up or down.
+        compose.onAllNodes(hasScrollToIndexAction()).onFirst().performTouchInput { down(center); moveBy(androidx.compose.ui.geometry.Offset(0f, -60f)); moveBy(androidx.compose.ui.geometry.Offset(0f, -60f)); up() }
+        compose.waitForIdle()
+        compose.onNodeWithContentDescription("Restack Streaming").assertDoesNotExist()
         compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(3)
         // Hidden names are still read out by the card itself.
         compose.onNodeWithContentDescription("Calculator").assertExists()

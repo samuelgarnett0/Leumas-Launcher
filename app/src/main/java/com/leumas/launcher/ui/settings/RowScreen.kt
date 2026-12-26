@@ -136,8 +136,9 @@ private fun LookSection(row: HomeRow, state: HomeState, vm: LauncherViewModel) =
     if (row.kind != RowKind.WIDGETS) Pills { CardShape.entries.forEach { s -> Pill(s.label, selected = row.shape == s) { vm.editRow(row.id) { it.copy(shape = s) } } } }
     Pills { RowSize.entries.forEach { s -> Pill(s.label, selected = row.size == s) { vm.editRow(row.id) { it.copy(size = s) } } } }
     if (row.kind.hasNames && row.shape != CardShape.WIDE) {
-        Text("Names under the cards", style = MaterialTheme.typography.titleSmall)
+        Text("Names", style = MaterialTheme.typography.titleSmall)
         NamePills(row.names) { n -> vm.editRow(row.id) { it.copy(names = n) } }
+        if (row.names != CardNames.NEVER) NamePlace(row.nameOnCard) { on -> vm.editRow(row.id) { it.copy(nameOnCard = on) } }
     }
     Pills {
         Pill(if (row.hidden) "Show on home" else "Hide from home") { vm.editRow(row.id) { it.copy(hidden = !it.hidden) } }
@@ -167,6 +168,12 @@ private fun AppsSection(row: HomeRow, state: HomeState, vm: LauncherViewModel) {
 
 @Composable
 internal fun NamePills(chosen: CardNames?, onPick: (CardNames) -> Unit) = Pills { CardNames.entries.forEach { n -> Pill(n.label, selected = chosen == n) { onPick(n) } } }
+
+@Composable
+internal fun NamePlace(onCard: Boolean?, onPick: (Boolean) -> Unit) = Pills {
+    Pill("Under the card", selected = onCard == false) { onPick(false) }
+    Pill("On the card", selected = onCard == true) { onPick(true) }
+}
 
 @Composable
 internal fun androidx.compose.foundation.layout.RowScope.OrderName(name: String) =

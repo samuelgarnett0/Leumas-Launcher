@@ -16,7 +16,7 @@ import com.leumas.launcher.data.settings.arranged
 import com.leumas.launcher.data.settings.shifted
 import com.leumas.launcher.ui.HomeItem
 import com.leumas.launcher.ui.art.page
-import com.leumas.launcher.ui.components.folderWidth
+import com.leumas.launcher.ui.home.folderWidth
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -62,6 +62,10 @@ class ArrangeTest {
         assertEquals(252.dp, wide(3))
         assertEquals(252.dp, wide(5)) // the same room, thinner edges
         assertEquals(252.dp, wide(7))
+        fun set(most: Int, depth: Int?) = folderWidth(HomeItem.Folder(Folder("f", "F", "MEDIA", cover = Folder.BINDER, most = most, depth = depth), apps.take(7)), 126.dp)
+        assertEquals(166.dp, set(3, 20))
+        assertEquals(126.dp, set(8, 0)) // only the front one
+        assertEquals(189.dp, set(-4, 900)) // whatever was saved, it still draws
     }
 
     @Test fun `a web page that dies doesn't take the launcher with it`() {

@@ -1,6 +1,13 @@
 package com.leumas.launcher.ui.home
 
 import android.text.format.DateFormat
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.delay
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -79,10 +86,9 @@ import com.leumas.launcher.ui.components.AppCapsule
 import com.leumas.launcher.ui.components.CentredNote
 import com.leumas.launcher.ui.components.ChannelCard
 import com.leumas.launcher.ui.components.CoverCard
-import com.leumas.launcher.ui.components.BinderCard
+import com.leumas.launcher.ui.components.CardLabel
 import com.leumas.launcher.ui.components.FolderCard
-import com.leumas.launcher.ui.components.binder
-import com.leumas.launcher.ui.components.folderWidth
+import com.leumas.launcher.ui.components.LocalCardLabel
 import com.leumas.launcher.ui.components.GameCard
 import com.leumas.launcher.ui.components.LocalHaze
 import com.leumas.launcher.ui.components.PosterCard
@@ -103,7 +109,11 @@ fun HomeScreen(state: HomeState, posture: Posture, actions: HomeActions, goHome:
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val dock = remember { DockScroll() }
-    LaunchedEffect(Unit) { goHome.collect { dock.labels = true; list.animateScrollToItem(0) } }
+    // The one stack that's spread out. Another, or moving up or down, puts it back.
+    var stack by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.collect { if (it) stack = null } }
+    BackHandler(active && stack != null) { stack = null }
+    LaunchedEffect(Unit) { goHome.collect { dock.labels = true; stack = null; list.animateScrollToItem(0) } }
     LaunchedEffect(searching) { if (searching) dock.labels = true }
     val insets = WindowInsets.navigationBars.asPaddingValues()
     val underDock = remember { HazeState() }
@@ -122,7 +132,7 @@ fun HomeScreen(state: HomeState, posture: Posture, actions: HomeActions, goHome:
                 Hero(state, hero, posture.unfolded, active, actions, Modifier.graphicsParallax { if (list.firstVisibleItemIndex == 0) list.firstVisibleItemScrollOffset else 0 })
             }
             if (state.apps.isEmpty()) item(key = "empty") { CentredNote("No apps here", "Binned apps are kept in More, under Bin.") }
-            items(shelves, key = { it.row.id }) { shelf -> ShelfRow(shelf, state, side, actions, Modifier.animateItem()) }
+            items(shelves, key = { it.row.id }) { shelf -> ShelfRow(shelf, state, side, actions, stack, { stack = if (stack == it) null else it }, Modifier.animateItem()) }
         }
         // The dock is part of home, so it needs its own view of what's scrolling beneath it.
         CompositionLocalProvider(LocalHaze provides underDock) {
@@ -186,7 +196,7 @@ private fun rowsFor(state: HomeState, actions: HomeActions): List<Shelf> = state
     .map { Shelf(it.row, it.items.distinctBy(HomeItem::key), it.title, it.ranked, it.tiles, it.more) }
 
 @Composable
-private fun ShelfRow(shelf: Shelf, state: HomeState, side: Dp, actions: HomeActions, modifier: Modifier) {
+private fun ShelfRow(shelf: Shelf, state: HomeState, side: Dp, actions: HomeActions, stack: String?, onStack: (String) -> Unit, modifier: Modifier) {
     val row = shelf.row
     // Continue is a little larger than the rest, as in Nuvio.
     val scale = row.size.scale * if (row.kind == RowKind.CONTINUE) 1.2f else 1f
@@ -204,12 +214,28 @@ private fun ShelfRow(shelf: Shelf, state: HomeState, side: Dp, actions: HomeActi
             if (more != null) Icon(Icons.AutoMirrored.Rounded.KeyboardArrowRight, null, Modifier.padding(start = 2.dp).size(22.dp), tint = Color.White.copy(alpha = 0.45f))
         }
         val list = rememberLazyListState()
+        val stacks = shelf.items.any { it is HomeItem.Folder && it.binder }
+        val at = if (stack == null) -1 else shelf.items.indexOfFirst { it is HomeItem.Folder && it.binder && it.folder.id == stack }
+        var was by remember { mutableIntStateOf(-1) }
+        LaunchedEffect(at) {
+            if (at >= 0) {
+                was = at
+                delay(140) // until there's room to move into
+                list.animateScrollToItem(at)
+            } else if (was >= 0) {
+                // From somewhere along it, back to where it stands.
+                if (list.firstVisibleItemIndex == was && list.firstVisibleItemScrollOffset > 0) list.animateScrollToItem(was)
+                was = -1
+            }
+        }
         LazyRow(
-            state = list, contentPadding = PaddingValues(start = side, end = side, top = 6.dp), flingBehavior = rememberSnapFlingBehavior(list, SnapPosition.Start),
+            state = list, contentPadding = PaddingValues(start = side, end = side, top = 6.dp), 
+            // An open stack is one very wide item, which snapping would never let you rest inside.
+            flingBehavior = if (at >= 0) ScrollableDefaults.flingBehavior() else rememberSnapFlingBehavior(list, SnapPosition.Start),
             horizontalArrangement = Arrangement.spacedBy(if (row.kind == RowKind.CONTINUE) 16.dp else 10.dp),
         ) {
             itemsIndexed(shelf.items, key = { _, it -> it.key }, contentType = { _, it -> it::class }) { i, item ->
-                Card(item, row, (i + 1).takeIf { shelf.ranked }, size, state, actions, edit, Modifier.animateItem())
+                Card(item, row, (i + 1).takeIf { shelf.ranked }, size, state, actions, edit, stack, onStack, if (stacks) Modifier.animateItem(placementSpec = null) else Modifier.animateItem())
             }
             items(shelf.tiles, key = { "tile:" + it.first }) { (label, go) ->
                 val tile = if (shelf.items.isEmpty()) DpSize(150.dp, 84.dp) else DpSize(minOf(size.width, size.height), size.height)
@@ -223,7 +249,7 @@ private fun ShelfRow(shelf: Shelf, state: HomeState, side: Dp, actions: HomeActi
 
 /** Any item, in the shape its row asks for. */
 @Composable
-private fun Card(item: HomeItem, row: HomeRow, rank: Int?, size: DpSize, state: HomeState, actions: HomeActions, edit: () -> Unit, modifier: Modifier) {
+private fun Card(item: HomeItem, row: HomeRow, rank: Int?, size: DpSize, state: HomeState, actions: HomeActions, edit: () -> Unit, stack: String?, onStack: (String) -> Unit, modifier: Modifier) {
     val selected = state.picked && state.selected?.key == item.key
     val focus = { actions.select(item) }
     val open = { actions.open(item) }
@@ -235,25 +261,27 @@ private fun Card(item: HomeItem, row: HomeRow, rank: Int?, size: DpSize, state: 
             val menu = { actions.menu(item) }
             if (row.kind == RowKind.CONTINUE) AppCapsule(item, lastOpened(item.saved.lastOpened, state.now), selected, open, menu, flat, focus)
             else if (wide) AppCapsule(item, null, selected, open, menu, flat, focus, brand = true)
-            else Captioned(item.title.takeIf { named(item.grid != null) }, null, size, modifier) { PosterCard(item, selected, open, menu, it, focus, caption = false) }
+            else Captioned(item.title.takeIf { named(item.grid != null) }, null, size, row.nameOnCard, modifier) { PosterCard(item, selected, open, menu, it, focus, caption = false) }
         }
         is HomeItem.Folder -> {
             val menu = { actions.show(Overlay.FolderEdit(item.folder.id)) }
             val name = named(item.folder.picture != null)
-            val room = DpSize(folderWidth(item, size.width), size.height)
-            if (item.binder) Captioned(item.title.takeIf { name }, null, room, modifier) { BinderCard(item, wide, size, open, menu, it) }
+            if (item.binder) StackCard(
+                item, wide, size, stack == item.folder.id, item.title.takeIf { name }, { app -> app.title.takeIf { !wide && named(app.grid != null) } }, row.nameOnCard,
+                { onStack(item.folder.id) }, menu, { actions.open(it) }, { actions.menu(it) }, open, modifier,
+            )
             else if (wide) FolderCard(item, open, menu, flat, wide = true, named = name)
-            else Captioned(item.title.takeIf { name }, null, size, modifier) { FolderCard(item, open, menu, it) }
+            else Captioned(item.title.takeIf { name }, null, size, row.nameOnCard, modifier) { FolderCard(item, open, menu, it) }
         }
         is HomeItem.Watching -> WatchingCard(item, selected, open, flat, focus)
         is HomeItem.Channel -> ChannelCard(item, state.now, selected, open, flat, focus)
         is HomeItem.Game -> GameCard(item, state.settings.hideScores, selected, open, flat, focus)
         is HomeItem.Video ->
             if (wide) VideoCard(item, selected, open, flat, focus)
-            else Captioned(item.title.takeIf { named(false) }, item.video.subtitle, size, modifier) { CoverCard(item, selected, open, it, focus) }
+            else Captioned(item.title.takeIf { named(false) }, item.video.subtitle, size, row.nameOnCard, modifier) { CoverCard(item, selected, open, it, focus) }
         is HomeItem.Release ->
             if (wide) ReleaseCard(item, rank, releaseTag(item, state.now), selected, open, flat, focus, wide = true)
-            else Captioned(item.title.takeIf { named(item.info.poster != null) }, null, size, modifier) { ReleaseCard(item, rank, releaseTag(item, state.now), selected, open, it, focus) }
+            else Captioned(item.title.takeIf { named(item.info.poster != null) }, null, size, row.nameOnCard, modifier) { ReleaseCard(item, rank, releaseTag(item, state.now), selected, open, it, focus) }
         is HomeItem.Widget -> WidgetCard(item, row.size.scale, actions, edit, modifier)
     }
 }
@@ -276,15 +304,12 @@ private fun WidgetCard(item: HomeItem.Widget, scale: Float, actions: HomeActions
 }
 
 @Composable
-private fun Captioned(title: String?, subtitle: String?, size: DpSize, modifier: Modifier, card: @Composable (Modifier) -> Unit) {
+private fun Captioned(title: String?, subtitle: String?, size: DpSize, onCard: Boolean, modifier: Modifier, card: @Composable (Modifier) -> Unit) {
     Column(modifier.width(size.width)) {
-        card(Modifier.size(size))
+        CompositionLocalProvider(LocalCardLabel provides title?.takeIf { onCard }?.let { CardLabel(it) }) { card(Modifier.size(size)) }
         // The card itself is read out with its name, so nothing is lost without one here.
-        if (title == null) return@Column
-        Text(
-            title, Modifier.padding(top = 7.dp).clearAndSetSemantics { }, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.92f),
-            maxLines = 1, overflow = TextOverflow.Ellipsis,
-        )
+        if (title == null || onCard) return@Column
+        Caption(title)
         if (!subtitle.isNullOrBlank()) Text(
             subtitle, Modifier.clearAndSetSemantics { }, style = MaterialTheme.typography.bodySmall, color = Color.White.copy(alpha = 0.6f), maxLines = 1, overflow = TextOverflow.Ellipsis,
         )

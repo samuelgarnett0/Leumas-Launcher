@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Intent
 import com.leumas.launcher.data.Troubles
+import com.leumas.launcher.data.settings.CardNames
 import com.leumas.launcher.data.settings.arranged
 import com.leumas.launcher.ui.components.OrderList
 import androidx.compose.runtime.LaunchedEffect
@@ -151,8 +152,10 @@ private fun RowsSection(state: HomeState, vm: LauncherViewModel) = Section(
         Pill("Add a row of apps", icon = Icons.Rounded.Add) { vm.addRow(RowKind.APPS) }
         Pill("Add TV channels", icon = Icons.Rounded.Add) { vm.addRow(RowKind.CHANNELS) }
     }
-    Text("Names under the cards", style = MaterialTheme.typography.titleSmall)
+    Text("Names on poster and square cards", style = MaterialTheme.typography.titleSmall)
     NamePills(state.settings.rows.filter { it.kind.hasNames }.map { it.names }.distinct().singleOrNull()) { n -> vm.saveSettings { s -> s.copy(rows = s.rows.map { it.copy(names = n) }) } }
+    val named = state.settings.rows.filter { it.kind.hasNames }
+    if (named.any { it.names != CardNames.NEVER }) NamePlace(named.map { it.nameOnCard }.distinct().singleOrNull()) { on -> vm.saveSettings { s -> s.copy(rows = s.rows.map { it.copy(nameOnCard = on) }) } }
     OrderList(state.settings.rows, { it.id }, { it.title }, { keys -> vm.saveSettings { s -> s.copy(rows = s.rows.arranged(keys) { it.id }) } }) { row ->
         Column(Modifier.weight(1f).clickable(onClickLabel = "Change this row") { vm.show(Overlay.Row(row.id, fromSettings = true)) }.padding(8.dp)) {
             Text(row.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)

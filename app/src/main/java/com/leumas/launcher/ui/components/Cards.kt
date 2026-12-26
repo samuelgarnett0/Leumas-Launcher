@@ -19,10 +19,8 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -31,6 +29,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -48,11 +47,11 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.leumas.launcher.data.live.GameState
@@ -68,6 +67,22 @@ import com.leumas.launcher.ui.untilTime
  * The body every card shares: it lifts and glows in its own colour when selected, focused by a
  * D-pad, or pressed.
  */
+/** A name to write over a card's lower edge. */
+class CardLabel(val text: String, val alpha: () -> Float = { 1f }) {
+    @Composable
+    fun Draw(on: BoxScope) = with(on) {
+        Box(Modifier.matchParentSize().graphicsLayer { alpha = this@CardLabel.alpha() }.background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.85f)))) {
+            Text(
+                text, Modifier.align(Alignment.BottomStart).padding(horizontal = 10.dp, vertical = 9.dp).clearAndSetSemantics { }, style = MaterialTheme.typography.titleSmall,
+                color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/** The name the next card should wear, if its row has names on the cards. */
+val LocalCardLabel = compositionLocalOf<CardLabel?> { null }
+
 @Composable
 fun LiftCard(
     description: String, selected: Boolean, glow: Color, onClick: () -> Unit, modifier: Modifier = Modifier,
@@ -97,6 +112,7 @@ fun LiftCard(
             .semantics { contentDescription = description },
     ) {
         content()
+        LocalCardLabel.current?.Draw(this)
         Box(
             Modifier.matchParentSize().border(
                 if (selected) 2.dp else 0.8.dp,
@@ -143,7 +159,8 @@ fun ReleaseCard(item: HomeItem.Release, rank: Int?, tag: String?, selected: Bool
             )
         }
         if (tag != null) Text(
-            tag, Modifier.align(Alignment.BottomCenter).clip(RoundedCornerShape(topStart = 7.dp, topEnd = 7.dp)).background(Color.Black.copy(alpha = 0.55f))
+            // Out of the way of a name along the bottom.
+            tag, (if (LocalCardLabel.current == null) Modifier.align(Alignment.BottomCenter).clip(RoundedCornerShape(topStart = 7.dp, topEnd = 7.dp)) else Modifier.align(Alignment.TopEnd).padding(7.dp).clip(RoundedCornerShape(7.dp))).background(Color.Black.copy(alpha = 0.55f))
                 .padding(horizontal = 8.dp, vertical = 2.dp),
             style = MaterialTheme.typography.labelMedium, color = Color.White, maxLines = 1,
         )
@@ -213,45 +230,6 @@ fun VideoCard(item: HomeItem.Video, selected: Boolean, onClick: () -> Unit, modi
     WideCard(item.title, item.video.subtitle, selected, Color(0xFFFF2D55), onClick, modifier, onFocused) {
         Picture(item.video.art)
     }
-
-/** Whether this folder is drawn as overlapping cards, which takes at least two. */
-val HomeItem.Folder.binder get() = folder.cover == com.leumas.launcher.data.settings.Folder.BINDER && apps.size > 1
-
-/** How far each card behind the first pokes out: a centimetre, or less to fit up to five in a carousel. */
-private const val CM = 63f
-private const val BINDER_MOST = 5
-private fun edge(cards: Int, width: Dp): Dp = minOf(CM * 2 / (cards - 1), CM).dp * (width / 126.dp).coerceIn(0.6f, 1f)
-
-/** A binder is a card wide, plus the edges behind it. */
-fun folderWidth(item: HomeItem.Folder, width: Dp): Dp = if (!item.binder) width else minOf(item.apps.size, BINDER_MOST).let { width + edge(it, width) * (it - 1) }
-
-/** The folder's apps as they look on their own, side by side with each tucked behind the one before. */
-@Composable
-fun BinderCard(item: HomeItem.Folder, wide: Boolean, card: DpSize, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
-    val haptics = LocalHapticFeedback.current
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val scale by animateFloatAsState(if (pressed) 0.975f else 1f, label = "binder")
-    val shown = item.apps.take(BINDER_MOST)
-    val edge = edge(shown.size, card.width)
-    val shape = RoundedCornerShape(12.dp)
-    Box(
-        modifier.graphicsLayer { scaleX = scale; scaleY = scale }.combinedClickable(
-            interactionSource = interaction, indication = null, onClick = onClick, onLongClickLabel = "Change this folder",
-            onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onLongClick() },
-        ).semantics(mergeDescendants = true) { contentDescription = "${item.title}, folder" },
-    ) {
-        // The furthest back is drawn first.
-        shown.withIndex().reversed().forEach { (i, app) ->
-            Box(Modifier.offset(x = edge * i).size(card).shadow(10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black).clip(shape).background(Ink)) {
-                if (wide) BannerArt(app, Modifier.matchParentSize()) else PosterArt(app, Modifier.matchParentSize(), caption = false)
-                // Its edge falls into the shadow of the card in front.
-                if (i > 0) Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(edge).background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.6f), 0.45f to Color.Transparent)))
-                Box(Modifier.matchParentSize().border(0.8.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.38f), Color.White.copy(alpha = 0.12f))), shape))
-            }
-        }
-    }
-}
 
 /** A folder: its own picture, the artwork of one app inside, or a collage of the first four. */
 @Composable

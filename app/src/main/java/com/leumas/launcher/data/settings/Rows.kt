@@ -56,6 +56,8 @@ data class HomeRow(
     /** Its cards in an order set by hand, by key. Blank follows the row's own order; anything new goes last. */
     val order: List<String> = emptyList(),
     val names: CardNames = CardNames.ALWAYS,
+    /** On the card itself, over its lower edge, instead of under it. */
+    val nameOnCard: Boolean = false,
 ) {
     val title get() = name.ifBlank { groups.singleOrNull() ?: kind.label }
 
@@ -98,11 +100,18 @@ data class Folder(
     val apps: List<String> = emptyList(), val lists: List<CatalogueLink> = emptyList(),
     /** What's on the card: blank for a collage of icons, [BINDER], the app whose artwork it wears, or the path of a picture. */
     val cover: String = "",
+    /** The most cards a closed binder shows. */
+    val most: Int = 5,
+    /** How far each one behind pokes out, in dp; null leaves it to how many there are. */
+    val depth: Int? = null,
 ) {
     val picture get() = cover.takeIf { it.startsWith("/") }
 
     companion object {
         /** The apps' own cards, overlapping. No app can have this name: theirs always have a dot. */
         const val BINDER = "binder"
+        val MOST = 2..8
+        /** Up to a centimetre. */
+        val DEPTH = 0..63
     }
 }

@@ -17,6 +17,7 @@ import androidx.test.core.app.ApplicationProvider
 import coil3.imageDecoderEnabled
 import coil3.request.allowHardware
 import coil3.request.crossfade
+import com.leumas.launcher.data.settings.Folder
 import com.leumas.launcher.data.settings.HomeRow
 import com.leumas.launcher.data.settings.RowKind
 import com.leumas.launcher.ui.LauncherViewModel
@@ -102,4 +103,10 @@ class CrashTest {
     @Test fun `folders can take it`() = mash(4) { vm.state.value.settings.folders.randomOrNull()?.let { vm.show(Overlay.FolderEdit(it.id)) } ?: vm.addFolder("MEDIA") }
     @Test fun `artwork can take it`() = mash(5) { if (vm.picker.value == null) vm.menu(vm.state.value.apps.random()) }
     @Test fun `home can take it`() = mash(6) { vm.show(Overlay.None) }
+    @Test fun `stacks can take it`() {
+        val stacks = listOf("big" to 0..39, "small" to 40..42).map { (id, which) -> Folder(id, id, "FAVOURITES", apps = which.map { "test.app$it" }, cover = Folder.BINDER, most = 4) }
+        vm.saveSettings { it.copy(folders = stacks) }
+        until { vm.state.value.settings.folders.size == 2 }
+        mash(7) { vm.show(Overlay.None) }
+    }
 }
