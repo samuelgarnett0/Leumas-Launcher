@@ -46,6 +46,8 @@ import com.leumas.launcher.ui.folder.FolderEditScreen
 import com.leumas.launcher.ui.folder.FolderScreen
 import com.leumas.launcher.ui.home.HomeScreen
 import com.leumas.launcher.ui.live.LiveBrowserScreen
+import com.leumas.launcher.ui.news.NewsPage
+import com.leumas.launcher.ui.news.ReaderScreen
 import com.leumas.launcher.ui.search.SearchPanel
 import com.leumas.launcher.ui.settings.DockScreen
 import com.leumas.launcher.ui.settings.RowScreen
@@ -63,6 +65,7 @@ val HomeItem?.accent: Color
         is HomeItem.Game -> accentOf(game.first?.color)
         is HomeItem.Video -> Color(0xFFFF2D55)
         is HomeItem.Release -> channelColor(title)
+        is HomeItem.News -> channelColor(article.source)
         is HomeItem.Watching, is HomeItem.Widget, is HomeItem.Folder, null -> Periwinkle
     }
 
@@ -89,7 +92,11 @@ fun LauncherRoot(vm: LauncherViewModel, posture: Posture, system: SystemHooks) {
                     .then(if (covered) Modifier.clearAndSetSemantics { } else Modifier)
                     .focusProperties { onEnter = { if (covered) cancelFocusChange() } }.focusGroup(),
             ) {
-                HomeScreen(state, posture, vm, vm.goHome, active = overlay == Overlay.None, searching = searching) {
+                HomeScreen(state, posture, vm, vm.goHome, active = overlay == Overlay.None, searching = searching, news = if (!state.settings.newsOn) null else { goHome ->
+                    val news by vm.news.collectAsStateWithLifecycle()
+                    LaunchedEffect(Unit) { vm.newsShown() }
+                    NewsPage(news, state.now, posture.unfolded, vm, goHome)
+                }) {
                     val search by vm.search.collectAsStateWithLifecycle()
                     SearchPanel(state, search, posture, vm, vm)
                 }
@@ -113,6 +120,16 @@ fun LauncherRoot(vm: LauncherViewModel, posture: Posture, system: SystemHooks) {
             FullOverlay(overlay is Overlay.FolderEdit) { FolderEditScreen(folder[0], state, posture, vm) }
             FullOverlay(overlay == Overlay.Dock) { DockScreen(state, posture, vm) }
             FullOverlay(overlay is Overlay.Row) { RowScreen(row[0], state, posture, system, vm) }
+            FullOverlay(overlay == Overlay.Reader) {
+                val open by vm.reader.collectAsStateWithLifecycle()
+                val news by vm.news.collectAsStateWithLifecycle()
+                open?.let { r ->
+                    ReaderScreen(
+                        r, state.now, news.taste.saved.any { it.link == r.article.link }, state.settings.newsText, vm, { size -> vm.saveSettings { it.copy(newsText = size) } },
+                        { vm.finishedReading(r.article) }, system::openLink, vm::back,
+                    )
+                }
+            }
             FullOverlay(overlay == Overlay.Settings) {
                 val live by vm.liveBrowser.collectAsStateWithLifecycle()
                 SettingsScreen(state, live, posture, system, vm)

@@ -4,12 +4,16 @@ import android.content.Context
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.leumas.launcher.data.live.Team
 import com.leumas.launcher.data.media.VideoTopic
+import com.leumas.launcher.data.news.NewsChoice
+import com.leumas.launcher.data.news.NewsSite
+import com.leumas.launcher.data.news.NewsTopic
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -64,11 +68,23 @@ data class LauncherSettings(
     val rows: List<HomeRow> = HomeRow.START,
     val folders: List<Folder> = emptyList(),
     val hero: Set<HeroSource> = HeroSource.entries.toSet(),
+    /** The page to the left of home, and what it gathers news from. */
+    val newsOn: Boolean = true,
+    val newsTopics: Set<NewsTopic> = NewsTopic.START,
+    val newsSubjects: List<String> = emptyList(),
+    val newsTeams: Boolean = true,
+    val newsSites: List<NewsSite> = emptyList(),
+    val newsHidden: Set<String> = emptySet(),
+    /** How large an article's words are, against the usual size. */
+    val newsText: Float = 1f,
     /** Seconds each thing stays in the hero; 0 keeps it still. */
     val heroSeconds: Int = 8,
 ) {
+    val newsChoice get() = NewsChoice(newsTopics, (newsSubjects + if (newsTeams) teams.map { it.name } else emptyList()).distinct().take(12), newsSites, newsHidden)
+
     /** Nothing twice: two quick taps can add the same thing again, and a list can't draw two of one thing. */
     fun tidy() = copy(
+        newsSubjects = newsSubjects.distinct(), newsSites = newsSites.distinctBy { it.url },
         rows = rows.distinctBy { it.id }.map { r -> r.copy(apps = r.apps.distinct(), widgets = r.widgets.distinctBy { it.id }, groups = r.groups.distinct(), order = r.order.distinct()) },
         folders = folders.distinctBy { it.id }.map { f -> f.copy(apps = f.apps.distinct(), lists = f.lists.distinctBy { it.url }) },
         dock = dock.distinctBy { it.id }, teams = teams.distinctBy { it.key }, follows = follows.distinctBy { it.id },
@@ -84,7 +100,7 @@ data class LauncherSettings(
 /** What the hero cycles through. */
 enum class HeroSource(val label: String) {
     FAVOURITES("Favourite apps"), RECENT("Recently opened"), CONTINUE("Continue watching"),
-    TEAMS("My teams' matches"), RELEASES("New on Nuvio"), VIDEOS("Videos on MeeTube"), MUSIC("MeeTube Music"),
+    TEAMS("My teams' matches"), RELEASES("New on Nuvio"), VIDEOS("Videos on MeeTube"), MUSIC("MeeTube Music"), NEWS("News for you"),
 }
 
 class SettingsStore(private val context: Context) {
@@ -119,6 +135,13 @@ class SettingsStore(private val context: Context) {
         val folders = stringPreferencesKey("folders")
         val hero = stringSetPreferencesKey("hero")
         val heroSeconds = intPreferencesKey("hero_seconds")
+        val newsOn = booleanPreferencesKey("news")
+        val newsTopics = stringSetPreferencesKey("news_topics")
+        val newsSubjects = stringPreferencesKey("news_subjects")
+        val newsTeams = booleanPreferencesKey("news_teams")
+        val newsSites = stringPreferencesKey("news_sites")
+        val newsHidden = stringSetPreferencesKey("news_hidden")
+        val newsText = floatPreferencesKey("news_text")
     }
 
     val settings: Flow<LauncherSettings> = context.store.data.map(::read)
@@ -160,7 +183,14 @@ class SettingsStore(private val context: Context) {
             follows = list(p[K.follows]),
             rows = HomeRow.complete(list(p[K.rows])),
             folders = list(p[K.folders]),
-            hero = p[K.hero]?.mapNotNull { name -> HeroSource.entries.firstOrNull { it.name == name } }?.toSet() ?: d.hero,
+            hero = p[K.hero]?.mapNotNull { name -> HeroSource.entries.firstOrNull { it.name == name } }?.toSet()?.let { if (p[K.newsOn] == null) it + HeroSource.NEWS else it } ?: d.hero, // chosen before there was any news
+            newsOn = p[K.newsOn] ?: d.newsOn,
+            newsTopics = p[K.newsTopics]?.mapNotNull { name -> NewsTopic.entries.firstOrNull { it.name == name } }?.toSet() ?: d.newsTopics,
+            newsSubjects = list(p[K.newsSubjects]),
+            newsTeams = p[K.newsTeams] ?: d.newsTeams,
+            newsSites = list(p[K.newsSites]),
+            newsHidden = p[K.newsHidden].orEmpty(),
+            newsText = p[K.newsText] ?: d.newsText,
             heroSeconds = p[K.heroSeconds] ?: d.heroSeconds,
         ).tidy()
     }
@@ -198,6 +228,13 @@ class SettingsStore(private val context: Context) {
             p[K.folders] = json.encodeToString(s.folders)
             p[K.hero] = s.hero.map { it.name }.toSet()
             p[K.heroSeconds] = s.heroSeconds
+            p[K.newsOn] = s.newsOn
+            p[K.newsTopics] = s.newsTopics.map { it.name }.toSet()
+            p[K.newsSubjects] = json.encodeToString(s.newsSubjects)
+            p[K.newsTeams] = s.newsTeams
+            p[K.newsSites] = json.encodeToString(s.newsSites)
+            p[K.newsHidden] = s.newsHidden
+            p[K.newsText] = s.newsText
         }
     }
 }

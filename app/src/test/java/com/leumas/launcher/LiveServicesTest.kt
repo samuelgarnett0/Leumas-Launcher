@@ -32,6 +32,22 @@ class LiveServicesTest {
         ShadowLog.stream = System.out
     }
 
+    @Test fun `the news comes in, and can be read`() = runBlocking {
+        val news = c.news
+        news.refresh(com.leumas.launcher.data.news.NewsChoice(com.leumas.launcher.data.news.NewsTopic.entries.toSet(), listOf("Chelsea FC")))
+        val paper = news.paper.value
+        println("all ${paper.all.size}, papers ${paper.all.groupingBy { it.source }.eachCount()}")
+        println("sections ${paper.all.flatMap { it.topics }.groupingBy { it }.eachCount()}")
+        paper.mine.take(15).forEach { println("${it.source} | ${it.title} | ${(System.currentTimeMillis() - it.at) / 3_600_000}h | ${it.picture != null}") }
+        assertTrue(paper.mine.size > 60)
+        for (host in listOf("9to5google.com", "variety.com")) {
+            val page = news.page(paper.all.first { host in it.link }.link)
+            println("$host: ${page?.title} | ${page?.words} words | ${page?.blocks?.size} blocks")
+            assertTrue(page != null && page.words > 80)
+        }
+        println("found: ${news.find("9to5google.com")}")
+    }
+
     @Test fun `every league answers`() = runBlocking {
         for (league in LEAGUES) {
             c.sports.refresh(setOf(league.id))

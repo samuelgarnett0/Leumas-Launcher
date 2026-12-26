@@ -11,7 +11,11 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.horizontalDrag
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
@@ -77,6 +81,7 @@ import com.leumas.launcher.ui.components.ProgressLine
 import com.leumas.launcher.ui.components.mesh
 import com.leumas.launcher.ui.gameTime
 import com.leumas.launcher.ui.lastOpened
+import com.leumas.launcher.ui.news.ago
 import com.leumas.launcher.ui.untilTime
 import kotlinx.coroutines.delay
 
@@ -96,7 +101,7 @@ fun Modifier.graphicsParallax(scrolled: () -> Int) = graphicsLayer {
  * to move by hand; tap to open what it shows.
  */
 @Composable
-fun Hero(state: HomeState, height: Dp, large: Boolean, active: Boolean, actions: HomeActions, modifier: Modifier = Modifier) {
+fun Hero(state: HomeState, height: Dp, large: Boolean, active: Boolean, actions: HomeActions, modifier: Modifier = Modifier, newsBeside: Boolean = false) {
     val latest by rememberUpdatedState(state)
     var touched by remember { mutableStateOf(false) }
     val seconds = state.settings.heroSeconds
@@ -117,12 +122,17 @@ fun Hero(state: HomeState, height: Dp, large: Boolean, active: Boolean, actions:
         AnimatedContent(
             targetState = state.selected,
             modifier = Modifier.fillMaxSize()
-                .pointerInput(Unit) {
-                    var moved = 0f
-                    detectHorizontalDragGestures(onDragStart = { moved = 0f; touched = true }, onDragCancel = { touched = false }, onDragEnd = {
-                        touched = false
-                        if (kotlin.math.abs(moved) > 48.dp.toPx()) actions.step(if (moved < 0) 1 else -1)
-                    }) { change, amount -> change.consume(); moved += amount }
+                .pointerInput(newsBeside) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var moved = 0f
+                        // With news to the left, a swipe to the right isn't taken, so it pulls that page in.
+                        val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over -> if (!newsBeside || over < 0) { change.consume(); moved = over } } ?: return@awaitEachGesture
+                        touched = true
+                        try {
+                            if (horizontalDrag(drag.id) { moved += it.positionChange().x; it.consume() } && kotlin.math.abs(moved) > 48.dp.toPx()) actions.step(if (moved < 0) 1 else -1)
+                        } finally { touched = false }
+                    }
                 }
                 .clickable(interaction, null, onClickLabel = "Open", role = Role.Button) { latest.selected?.let(actions::open) },
             transitionSpec = { (fadeIn(tween(520)) + scaleIn(tween(700), initialScale = 1.04f)) togetherWith fadeOut(tween(480)) },
@@ -134,6 +144,7 @@ fun Hero(state: HomeState, height: Dp, large: Boolean, active: Boolean, actions:
                     is HomeItem.Channel -> ChannelArt(item, Modifier.fillMaxSize(), hero = true)
                     is HomeItem.Game -> GameArt(item, Modifier.fillMaxSize())
                     is HomeItem.Video -> Picture(item.video.art)
+                    is HomeItem.News -> Picture(item.article.picture)
                     is HomeItem.Watching -> Picture(item.item.art)
                     is HomeItem.Release -> Box(Modifier.fillMaxSize().mesh(item.accent)) {
                         AsyncImage(item.info.background ?: item.info.poster, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = BiasAlignment(0f, -0.4f))
@@ -189,6 +200,7 @@ private fun facts(item: HomeItem, state: HomeState): Facts {
             )
         }
         is HomeItem.Video -> Facts(listOfNotNull(if (item.music) "MeeTube Music" else "MeeTube", item.video.subtitle?.ifBlank { null }), if (item.music) listOf("PLAY") else listOf("NEW", "PLAY"))
+        is HomeItem.News -> Facts(listOf("News", item.article.source).filter { it.isNotBlank() }, listOf("READ"), after = ago(item.article.at, state.now))
         is HomeItem.Watching -> Facts(listOfNotNull(item.appLabel, item.item.subtitle), listOf("RESUME"), after = item.item.takeIf { it.durationMs > 0 }?.let { "${(it.durationMs - it.positionMs) / 60_000}m left" })
         is HomeItem.Widget, is HomeItem.Folder -> Facts(emptyList(), emptyList())
         is HomeItem.Release -> Facts(
@@ -230,7 +242,7 @@ private fun BoxScope.HeroText(item: HomeItem, state: HomeState, large: Boolean, 
             item is HomeItem.App && item.logo != null && (item.hero == null || item.logoOnBanner) -> LogoPlate(item, box)
             logo != null -> AsyncImage(logo, item.title, box, contentScale = ContentScale.Fit)
             else -> Text(
-                if (item is HomeItem.Channel) item.now?.title ?: item.title else item.title, Modifier.widthIn(max = 620.dp), maxLines = 2, overflow = TextOverflow.Ellipsis,
+                if (item is HomeItem.Channel) item.now?.title ?: item.title else item.title, Modifier.widthIn(max = 620.dp), maxLines = if (item is HomeItem.News) 3 else 2, overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center, style = if (item is HomeItem.App || item is HomeItem.Release) MaterialTheme.typography.displaySmall else MaterialTheme.typography.headlineLarge,
             )
         }

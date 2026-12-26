@@ -70,6 +70,12 @@ sealed interface HomeItem {
         override val title get() = "Widget"
     }
 
+    /** A story picked for them. */
+    data class News(val article: com.leumas.launcher.data.news.Article) : HomeItem {
+        override val key get() = "news:${article.link}"
+        override val title get() = article.title
+    }
+
     data class Watching(val item: WatchingEntity, val appLabel: String) : HomeItem {
         override val key get() = "watch:${item.id}"
         override val title get() = item.title
@@ -91,6 +97,8 @@ sealed interface Overlay {
     data object Dock : Overlay
     data object Sorter : Overlay
     data object LiveTv : Overlay
+    /** The article that was opened, in reading mode. */
+    data object Reader : Overlay
 }
 
 data class HomeState(
@@ -110,6 +118,8 @@ data class HomeState(
     val releases: List<HomeItem.Release> = emptyList(),
     val topShows: List<HomeItem.Release> = emptyList(),
     val topFilms: List<HomeItem.Release> = emptyList(),
+    /** Stories not read yet, best first. */
+    val news: List<HomeItem.News> = emptyList(),
     /** What the hero cycles through. */
     val hero: List<HomeItem> = emptyList(),
     /** What the hero shows now. */

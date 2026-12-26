@@ -53,6 +53,8 @@ import com.leumas.launcher.data.settings.Folder
 import coil3.imageDecoderEnabled
 import coil3.request.allowHardware
 import coil3.request.crossfade
+import androidx.compose.ui.test.swipe
+import androidx.compose.ui.test.onFirst
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -91,6 +93,8 @@ class WholeAppTest {
         }
         // The real loader, except that Robolectric's ImageDecoder can't read files; BitmapFactory can.
         coil3.SingletonImageLoader.setUnsafe(app.newImageLoader(app).newBuilder().allowHardware(false).imageDecoderEnabled(false).crossfade(false).build())
+        // Saved settings outlive a test, so none starts with what another chose.
+        kotlinx.coroutines.runBlocking { app.container.settings.update { com.leumas.launcher.data.settings.LauncherSettings() } }
         scenario = ActivityScenario.launch(MainActivity::class.java)
         scenario.onActivity { activity = it; vm = ViewModelProvider(it)[LauncherViewModel::class.java] }
         until { vm.state.value.ready && vm.state.value.apps.size == 3 }
@@ -233,6 +237,72 @@ class WholeAppTest {
         scope.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
         assertEquals(setOf("Alpha Video", "Bravo Game", "Charlie Notes"), found!!.map { it.first.label }.toSet())
     }
+
+    private fun news(tag: String) {
+        val server = java.net.ServerSocket(0, 50, java.net.InetAddress.getByName("127.0.0.1"))
+        val base = "http://127.0.0.1:${server.localPort}"
+        val words = "The council said on Tuesday that the work, which began in spring, would carry on through the winter, and residents had been told. ".repeat(4)
+        val picture = java.io.ByteArrayOutputStream().also { out -> Bitmap.createBitmap(64, 36, Bitmap.Config.ARGB_8888).apply { eraseColor(0xFF2E7DFF.toInt()) }.compress(Bitmap.CompressFormat.PNG, 100, out) }.toByteArray()
+        val time = java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME.format(java.time.ZonedDateTime.now(java.time.ZoneOffset.UTC).minusHours(1))
+        val feed = "<rss version=\"2.0\"><channel><title>Local Paper</title>" + listOf("Bridge reopens early", "Orchestra plays outdoors", "Museum finds painting", "Harbour gains lighthouse", "Library adds telescope", "Bakery wins award", "Valley plants orchard")
+            .mapIndexed { i, t -> "<item><title>$t</title><link>$base/story$i</link><pubDate>$time</pubDate><enclosure url=\"$base/p$i.png\" type=\"image/png\"/></item>" }.joinToString("") + "</channel></rss>"
+        val serving = Thread {
+            while (!server.isClosed) runCatching {
+                server.accept().use { s ->
+                    val path = s.getInputStream().bufferedReader().readLine().split(' ')[1]
+                    val (kind, body) = when {
+                        path == "/feed" -> "application/rss+xml" to feed.toByteArray()
+                        path.endsWith(".png") -> "image/png" to picture
+                        path == "/" -> "text/html" to "<html><head><link rel=\"alternate\" type=\"application/rss+xml\" href=\"/feed\"></head><body>Hello</body></html>".toByteArray()
+                        else -> "text/html" to "<html><head><title>Story</title></head><body><nav>Menu</nav><article><h1>Story</h1><p>$words</p><p>$words</p></article></body></html>".toByteArray()
+                    }
+                    s.getOutputStream().apply { write("HTTP/1.1 200 OK\r\nContent-Type: $kind\r\nContent-Length: ${body.size}\r\nConnection: close\r\n\r\n".toByteArray()); write(body); flush() }
+                }
+            }
+        }.apply { isDaemon = true; start() }
+        try {
+            val app = ApplicationProvider.getApplicationContext<LauncherApp>()
+            // Only the site here, found from its front page.
+            vm.saveSettings { it.copy(newsOn = true, newsSites = emptyList(), newsTopics = emptySet(), newsTeams = false, hero = setOf(com.leumas.launcher.data.settings.HeroSource.NEWS)) }
+            var added = false
+            vm.addNewsSite("$base/") { added = true }
+            until { added && vm.state.value.settings.newsSites.singleOrNull()?.name == "Local Paper" }
+            vm.refreshNews()
+            until { app.container.news.paper.value.mine.size == 7 && vm.state.value.hero.size == 5 && vm.state.value.selected is com.leumas.launcher.ui.HomeItem.News }
+            settle(); shoot("app-news-hero-$tag")
+            // A swipe to the right on the hero brings the page in, and Back leaves it.
+            compose.onAllNodes(androidx.compose.ui.test.isRoot()).onFirst().performTouchInput { swipe(percentOffset(0.2f, 0.3f), percentOffset(0.9f, 0.3f), 250) }
+            compose.waitForIdle()
+            compose.onNodeWithText("News").assertIsDisplayed(); compose.onNodeWithText("For you").assertIsDisplayed(); settle(); shoot("app-news-$tag")
+            scenario.onActivity { it.onBackPressedDispatcher.onBackPressed() }; compose.waitForIdle()
+            compose.onNodeWithContentDescription("Home").assertIsDisplayed()
+            compose.onAllNodes(androidx.compose.ui.test.isRoot()).onFirst().performTouchInput { swipe(percentOffset(0.2f, 0.3f), percentOffset(0.9f, 0.3f), 250) }
+            compose.waitForIdle(); compose.onNodeWithText("For you").assertIsDisplayed()
+            val top = app.container.news.paper.value.mine.first()
+            compose.onNodeWithText(top.title).performClick()
+            until { vm.reader.value?.loading == false }
+            assertEquals(Overlay.Reader, vm.overlay.value)
+            assertTrue(vm.reader.value!!.page!!.words > 100)
+            settle(); shoot("app-reader-$tag")
+            until { top.link in app.container.news.taste.value.read && vm.state.value.hero.none { (it as? com.leumas.launcher.ui.HomeItem.News)?.article?.link == top.link } }
+            assertTrue(File(app.filesDir, "news_taste.json").exists())
+            compose.onNodeWithContentDescription("Close").performClick(); compose.waitForIdle()
+            compose.onNodeWithText("For you").assertIsDisplayed() // back where it was opened from
+            vm.save(top, true); until { app.container.news.taste.value.saved.size == 1 }
+            vm.onHomePressed(); compose.waitForIdle()
+            compose.onNodeWithContentDescription("Home").assertIsDisplayed()
+            // Switched off, there's no page, and the Home button still works.
+            vm.saveSettings { it.copy(newsOn = false) }; until { !vm.state.value.settings.newsOn }
+            vm.onHomePressed(); vm.onHomePressed(); compose.waitForIdle()
+            compose.onAllNodes(androidx.compose.ui.test.isRoot()).onFirst().performTouchInput { swipe(percentOffset(0.2f, 0.3f), percentOffset(0.9f, 0.3f), 250) }
+            compose.waitForIdle(); compose.onNodeWithContentDescription("Home").assertIsDisplayed()
+            val usual = com.leumas.launcher.data.settings.LauncherSettings()
+            vm.saveSettings { it.copy(newsOn = true, newsSites = emptyList(), newsTopics = usual.newsTopics, newsTeams = true, hero = usual.hero) }
+            until { vm.state.value.settings.let { it.newsOn && it.newsSites.isEmpty() } }
+        } finally { server.close() }
+    }
+    @Test @Config(qualifiers = "w932dp-h704dp-land-420dpi") fun `news is pulled in and read, unfolded`() = news("unfolded")
+    @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `news is pulled in and read, folded`() = news("folded")
 
     @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `favourites and home choices are kept`() {
         val bravo = vm.state.value.apps.first { it.title == "Bravo Game" }

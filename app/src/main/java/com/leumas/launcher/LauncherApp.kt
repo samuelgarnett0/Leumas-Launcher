@@ -26,6 +26,7 @@ import com.leumas.launcher.data.media.CataloguesRepository
 import com.leumas.launcher.data.media.MeeTubeConnector
 import com.leumas.launcher.data.media.ReleasesRepository
 import com.leumas.launcher.data.media.UploadsRepository
+import com.leumas.launcher.data.news.NewsRepository
 import com.leumas.launcher.data.settings.SettingsStore
 import com.leumas.launcher.icons.AppIconFetcher
 import kotlinx.coroutines.CoroutineScope
@@ -104,6 +105,7 @@ class AppContainer(context: Context) {
     val nuvio = NuvioLinks(app, settings)
     val meeTube = MeeTubeConnector(app)
     val uploads = UploadsRepository(app, http, api("https://www.wikidata.org/"))
+    val news = NewsRepository(app, http)
     val catalogues = CataloguesRepository(api("https://v3-cinemeta.strem.io/"))
     private val cinemeta: CinemetaApi = api("https://v3-cinemeta.strem.io/")
     val releases = ReleasesRepository(cinemeta)

@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.ScrollableDefaults
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.delay
 import androidx.compose.animation.AnimatedVisibility
@@ -35,6 +36,13 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -100,12 +108,40 @@ import com.leumas.launcher.ui.lastOpened
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
+
+/** Home, with the [news] page a swipe to its left if there is one. That page is given the way back. */
+@Composable
+fun HomeScreen(
+    state: HomeState, posture: Posture, actions: HomeActions, goHome: Flow<Boolean>, active: Boolean, searching: Boolean = false,
+    news: (@Composable (goHome: () -> Unit) -> Unit)? = null, search: @Composable () -> Unit = {},
+) {
+    if (!state.ready) return
+    val pages = rememberPagerState(1) { 2 }
+    val scope = rememberCoroutineScope()
+    val beside by rememberUpdatedState(news != null)
+    val home = { scope.launch { pages.animateScrollToPage(1) }; Unit }
+    val presses = remember { MutableSharedFlow<Boolean>(extraBufferCapacity = 1) }
+    LaunchedEffect(Unit) { goHome.collect { atOnce -> presses.emit(atOnce); if (!beside) Unit else if (atOnce) pages.scrollToPage(1) else pages.animateScrollToPage(1) } }
+    if (news == null) return HomePage(state, posture, actions, presses, active, searching, null, search)
+    // Made the first time it's pulled at, so it never slows home down, and kept from then on.
+    var pulled by remember { mutableStateOf(false) }
+    LaunchedEffect(pages) { snapshotFlow { pages.currentPage != 1 || pages.currentPageOffsetFraction != 0f }.collect { if (it) pulled = true } }
+    BackHandler(active && pages.currentPage == 0, home)
+    HorizontalPager(pages, Modifier.fillMaxSize().background(Color.Black), beyondViewportPageCount = if (pulled) 1 else 0, userScrollEnabled = !searching, key = { it }) { page ->
+        val here = pages.settledPage == page
+        // The one out of sight can't be reached with a keyboard or screen reader.
+        Box((if (here || pages.isScrollInProgress) Modifier else Modifier.clearAndSetSemantics { }).focusProperties { onEnter = { if (!here) cancelFocusChange() } }.focusGroup()) {
+            if (page == 0) news(home)
+            else HomePage(state, posture, actions, presses, active && here, searching, { scope.launch { pages.animateScrollToPage(0) } }, search)
+        }
+    }
+}
 
 /** Laid out like Nuvio's own home: a full-width hero fading into black, carousels, a floating dock. [search] rises from the dock. */
 @Composable
-fun HomeScreen(state: HomeState, posture: Posture, actions: HomeActions, goHome: Flow<Boolean>, active: Boolean, searching: Boolean = false, search: @Composable () -> Unit = {}) {
-    if (!state.ready) return
+private fun HomePage(state: HomeState, posture: Posture, actions: HomeActions, goHome: Flow<Boolean>, active: Boolean, searching: Boolean, goNews: (() -> Unit)?, search: @Composable () -> Unit) {
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val dock = remember { DockScroll() }
@@ -129,7 +165,7 @@ fun HomeScreen(state: HomeState, posture: Posture, actions: HomeActions, goHome:
             contentPadding = PaddingValues(bottom = insets.calculateBottomPadding() + 110.dp),
         ) {
             item(key = "hero") {
-                Hero(state, hero, posture.unfolded, active, actions, Modifier.graphicsParallax { if (list.firstVisibleItemIndex == 0) list.firstVisibleItemScrollOffset else 0 })
+                Hero(state, hero, posture.unfolded, active, actions, Modifier.graphicsParallax { if (list.firstVisibleItemIndex == 0) list.firstVisibleItemScrollOffset else 0 }, newsBeside = goNews != null)
             }
             if (state.apps.isEmpty()) item(key = "empty") { CentredNote("No apps here", "Binned apps are kept in More, under Bin.") }
             items(shelves, key = { it.row.id }) { shelf -> ShelfRow(shelf, state, side, actions, stack, { stack = if (stack == it) null else it }, Modifier.animateItem()) }
@@ -137,12 +173,24 @@ fun HomeScreen(state: HomeState, posture: Posture, actions: HomeActions, goHome:
         // The dock is part of home, so it needs its own view of what's scrolling beneath it.
         CompositionLocalProvider(LocalHaze provides underDock) {
             AnimatedVisibility(searching, enter = fadeIn(tween(180)) + slideInVertically(tween(280)) { it / 8 }, exit = fadeOut(tween(140)) + slideOutVertically(tween(180)) { it / 8 }) { search() }
-            Dock(dock, active, searching, state, actions) { dock.labels = true; scope.launch { list.animateScrollToItem(0) } }
+            Dock(dock, active, searching, state, actions, goNews ?: { actions.show(Overlay.Settings) }) { dock.labels = true; scope.launch { list.animateScrollToItem(0) } }
         }
     }
 }
 
 // ---- carousels
+
+/** Going back along a row stops at its start. Only a new pull from there brings in the news. */
+private class StopAtStart(private val list: LazyListState) : NestedScrollConnection {
+    private var moving = false
+    private var fromStart = true
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        if (!moving) { moving = true; fromStart = !list.canScrollBackward }
+        return Offset.Zero
+    }
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) = if (fromStart) Offset.Zero else Offset(available.x, 0f)
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity { moving = false; return if (fromStart) Velocity.Zero else Velocity(available.x, 0f) }
+}
 
 /** One carousel. */
 private class Shelf(
@@ -229,7 +277,7 @@ private fun ShelfRow(shelf: Shelf, state: HomeState, side: Dp, actions: HomeActi
             }
         }
         LazyRow(
-            state = list, contentPadding = PaddingValues(start = side, end = side, top = 6.dp), 
+            Modifier.nestedScroll(remember(list) { StopAtStart(list) }), state = list, contentPadding = PaddingValues(start = side, end = side, top = 6.dp), 
             // An open stack is one very wide item, which snapping would never let you rest inside.
             flingBehavior = if (at >= 0) ScrollableDefaults.flingBehavior() else rememberSnapFlingBehavior(list, SnapPosition.Start),
             horizontalArrangement = Arrangement.spacedBy(if (row.kind == RowKind.CONTINUE) 16.dp else 10.dp),
@@ -276,6 +324,7 @@ private fun Card(item: HomeItem, row: HomeRow, rank: Int?, size: DpSize, state: 
         is HomeItem.Watching -> WatchingCard(item, selected, open, flat, focus)
         is HomeItem.Channel -> ChannelCard(item, state.now, selected, open, flat, focus)
         is HomeItem.Game -> GameCard(item, state.settings.hideScores, selected, open, flat, focus)
+        is HomeItem.News -> Unit // only in the hero and on its own page
         is HomeItem.Video ->
             if (wide) VideoCard(item, selected, open, flat, focus)
             else Captioned(item.title.takeIf { named(false) }, item.video.subtitle, size, row.nameOnCard, modifier) { CoverCard(item, selected, open, it, focus) }

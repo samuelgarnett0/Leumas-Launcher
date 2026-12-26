@@ -83,6 +83,7 @@ fun SettingsScreen(state: HomeState, live: LiveBrowserState, posture: Posture, s
         ) {
             item { HomeSection(state, system, vm) }
             item { HeroSection(state, vm) }
+            item { NewsSection(state, vm) }
             item { RowsSection(state, vm) }
             item { SearchSection(state, vm) }
             item { ArtSection(state, system, vm) }
@@ -109,7 +110,7 @@ private fun HomeSection(state: HomeState, system: SystemHooks, vm: LauncherViewM
         Pill("Bottom bar") { vm.show(Overlay.Dock) }
         Pill(if (state.unsorted > 0) "Sort ${state.unsorted} apps" else "App sorter") { vm.show(Overlay.Sorter) }
     }
-    Note("Hold any app for its artwork, category and favourite star. Hold the bottom bar to change its buttons. Swipe the top banner to move through it.")
+    Note("Hold any app for its artwork, category and favourite star. Hold the bottom bar to change its buttons. Swipe the top banner to move through it. Swipe right for the news.")
 }
 
 @Composable
@@ -383,7 +384,7 @@ internal fun Section(title: String, summary: String, content: @Composable Column
 internal fun Note(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
 
 @Composable
-private fun Toggle(title: String, detail: String, on: Boolean, onChange: (Boolean) -> Unit) {
+internal fun Toggle(title: String, detail: String, on: Boolean, onChange: (Boolean) -> Unit) {
     Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = onChange), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleSmall)

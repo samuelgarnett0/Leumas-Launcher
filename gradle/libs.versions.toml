@@ -41,6 +41,8 @@ androidx-datastore = { module = "androidx.datastore:datastore-preferences", vers
 room-runtime = { module = "androidx.room:room-runtime", version.ref = "room" }
 room-ktx = { module = "androidx.room:room-ktx", version.ref = "room" }
 room-compiler = { module = "androidx.room:room-compiler", version.ref = "room" }
+jsoup = { module = "org.jsoup:jsoup", version = "1.21.2" }
+readability = { module = "net.dankito.readability4j:readability4j", version = "1.0.8" }
 androidsvg = { module = "com.caverock:androidsvg-aar", version = "1.4" }
 coil-compose = { module = "io.coil-kt.coil3:coil-compose", version.ref = "coil" }
 coil-okhttp = { module = "io.coil-kt.coil3:coil-network-okhttp", version.ref = "coil" }

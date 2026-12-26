@@ -126,13 +126,14 @@ fun DockItem.title(state: HomeState): String = name.ifBlank {
 
 private fun HomeState.app(pkg: String) = (apps + binned).firstOrNull { it.packageName == pkg }
 
-private fun open(item: DockItem, state: HomeState, searching: Boolean, actions: HomeActions, goTop: () -> Unit) {
+private fun open(item: DockItem, state: HomeState, searching: Boolean, actions: HomeActions, goTop: () -> Unit, goNews: () -> Unit) {
     when (item.action) {
         DockAction.HOME -> if (searching) actions.show(Overlay.None) else goTop()
         DockAction.SEARCH -> actions.show(if (searching) Overlay.None else Overlay.Search)
         DockAction.LIBRARY, DockAction.MEDIA, DockAction.GAMING, DockAction.DAILY, DockAction.TOOLS -> actions.show(Overlay.Drawer(item.action.category))
         DockAction.LIVE_TV -> actions.show(Overlay.LiveTv)
         DockAction.SPORTS -> actions.openSports()
+        DockAction.NEWS -> goNews()
         DockAction.MORE -> actions.show(Overlay.Settings)
         DockAction.SORTER -> actions.show(Overlay.Sorter)
         DockAction.SUBSCRIPTIONS -> actions.openMeeTube(Shortcut.SUBSCRIPTIONS)
@@ -147,7 +148,7 @@ private fun open(item: DockItem, state: HomeState, searching: Boolean, actions: 
 
 /** Fills the page it floats over, and places itself. Holding it opens its editor. */
 @Composable
-fun Dock(scroll: DockScroll, active: Boolean, searching: Boolean, state: HomeState, actions: HomeActions, goTop: () -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
+fun Dock(scroll: DockScroll, active: Boolean, searching: Boolean, state: HomeState, actions: HomeActions, goNews: () -> Unit = {}, goTop: () -> Unit) = BoxWithConstraints(Modifier.fillMaxSize()) {
     val items = state.settings.dock
     val labels by animateFloatAsState(if (scroll.labels) 1f else 0f, tween(300, easing = FastOutSlowInEasing), label = "dock labels")
     val margin = minOf(58.dp - 30.dp * labels, maxOf(0.dp, (maxWidth - (48.dp * items.size + INSET * 2)) / 2))
@@ -169,7 +170,7 @@ fun Dock(scroll: DockScroll, active: Boolean, searching: Boolean, state: HomeSta
     }
     val place = Modifier.align(Alignment.BottomCenter).padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + DOCK_GAP)
     DockBar(
-        items, state, chosen, { chosen = it; open(items[it], state, searching, actions, goTop) }, { actions.show(Overlay.Dock) }, labels, place.size(width, height),
+        items, state, chosen, { chosen = it; open(items[it], state, searching, actions, goTop, goNews) }, { actions.show(Overlay.Dock) }, labels, place.size(width, height),
     )
 }
 

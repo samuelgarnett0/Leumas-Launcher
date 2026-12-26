@@ -72,11 +72,15 @@ import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
+import com.leumas.launcher.data.news.Article
+import com.leumas.launcher.ui.news.NewsActions
+import com.leumas.launcher.ui.news.NewsState
+import com.leumas.launcher.ui.news.ReaderState
 import kotlinx.coroutines.launch
 import java.io.File
 import java.io.IOException
 
-class LauncherViewModel(application: Application) : AndroidViewModel(application), HomeActions, SearchActions {
+class LauncherViewModel(application: Application) : AndroidViewModel(application), HomeActions, SearchActions, NewsActions {
     private val c = (application as LauncherApp).container
 
     /** What the hero shows: put there by its own cycle, or [byHand]. */
@@ -104,6 +108,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private data class Media(
         val watching: List<com.leumas.launcher.data.db.WatchingEntity>, val tv: Tv,
         val games: List<HomeItem.Game>, val videos: List<HomeItem.Video>, val music: List<HomeItem.Video>, val releases: com.leumas.launcher.data.media.ReleasesRepository.Shelves,
+        val news: List<HomeItem.News>,
     )
 
     private class Tv(val home: List<HomeItem.Channel>, val byGroup: Map<String, List<HomeItem.Channel>>, val groups: List<TvGroup>)
@@ -125,11 +130,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         Tv(home.map(::card), inGroups.map(::card).groupBy { it.channel.groupName }, groups)
     }
 
+    /** Only stories with a picture suit the hero, and only until they've been read. */
+    private val heroNews = combine(c.news.paper, c.news.taste, c.settings.settings.map { it.newsHidden }.distinctUntilChanged()) { paper, taste, hidden ->
+        val done = (taste.read + taste.gone).toSet()
+        paper.mine.asSequence().filter { it.picture != null && it.link !in done && it.source !in hidden && System.currentTimeMillis() - it.at < 2 * 86_400_000L }.take(8).map(HomeItem::News).toList()
+    }.distinctUntilChanged()
+
     private val media = combine(
         c.database.watching().observe(), channels, c.sports.games,
-        combine(c.uploads.videos, c.meeTube.items, ::Pair), c.releases.shelves,
-    ) { watching, tv, games, (videos, music), releases ->
-        Media(watching, tv, games.map(HomeItem::Game), videos.map { HomeItem.Video(it) }, music.map { HomeItem.Video(it, music = true) }, releases)
+        combine(c.uploads.videos, c.meeTube.items, ::Pair), combine(c.releases.shelves, heroNews, ::Pair),
+    ) { watching, tv, games, (videos, music), (releases, news) ->
+        Media(watching, tv, games.map(HomeItem::Game), videos.map { HomeItem.Video(it) }, music.map { HomeItem.Video(it, music = true) }, releases, news)
     }
 
     private data class Apps(val visible: List<HomeItem.App>, val binned: List<HomeItem.App>)
@@ -177,7 +188,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             channels = media.tv.home, groupChannels = media.tv.byGroup, tvGroups = media.tv.groups, games = games,
             videos = if (meetube != null) media.videos else emptyList(), music = if (meetube != null) media.music else emptyList(), releases = media.releases.fresh.map(HomeItem::Release),
             topShows = media.releases.shows.map(HomeItem::Release), topFilms = media.releases.films.map(HomeItem::Release),
-            now = now, settings = settings, nuvioPackage = nuvio, meeTubePackage = meetube,
+            news = media.news, now = now, settings = settings, nuvioPackage = nuvio, meeTubePackage = meetube,
         )
         val hero = heroMix(base)
         val all = sequence {
@@ -186,7 +197,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val current = all.firstOrNull { it.key == stage.key }
         base.copy(hero = hero, selected = current ?: hero.firstOrNull() ?: base.apps.firstOrNull(), picked = stage.byHand && current != null)
         // Worked out away from the screen's own thread, and kept going while hidden so nothing starts over on the way back.
-    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Lazily, HomeState())
+        // The map looks idle, but without it stateIn would publish from that other thread too.
+    }.flowOn(Dispatchers.Default).map { it }.stateIn(viewModelScope, SharingStarted.Lazily, HomeState())
 
     // ---- live TV browser
 
@@ -229,6 +241,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         // A group just put on the home screen has no listings yet.
         tvGroupsShown.drop(1).debounce(2_000).filter { it.isNotEmpty() }.onEach { c.liveTv.refreshGuide() }.launchIn(viewModelScope)
         work.launch { c.art.welcomeNewSources() }
+        work.launch { c.news.open() }
         installed.debounce(400).onEach { c.art.resolveMissing(it) }.launchIn(viewModelScope)
     }
 
@@ -382,6 +395,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
             }
             launch {
+                c.settings.settings.map { (it.newsOn || HeroSource.NEWS in it.hero) to it.newsChoice }.distinctUntilChanged().debounce(700).collectLatest { (on, choice) ->
+                    while (on) {
+                        every("news ${choice.hashCode()}", 20) { c.news.refresh(choice) }
+                        delay(5 * 60_000)
+                    }
+                }
+            }
+            launch {
                 // Only fetched when something will show it.
                 partners.map { (s, nuvio, _) -> nuvio != null && (s.rows.any { !it.hidden && it.kind in setOf(RowKind.NEW_RELEASES, RowKind.TOP_SHOWS, RowKind.TOP_FILMS) } || HeroSource.RELEASES in s.hero) }
                     .distinctUntilChanged().collectLatest(::refreshReleases)
@@ -466,6 +487,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             is HomeItem.Video -> s.meeTubePackage?.let { if (!c.meeTube.openVideo(it, item.video.videoId)) c.apps.launch(it) }
                 ?: say("MeeTube isn't installed")
             is HomeItem.Watching -> resume(item)
+            is HomeItem.News -> read(item.article)
             is HomeItem.Folder -> _overlay.value = Overlay.Folder(item.folder.id)
             is HomeItem.Widget -> Unit // it takes its own touches
         }
@@ -490,6 +512,46 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     override fun openMeeTube(shortcut: MeeTubeConnector.Shortcut) {
         val pkg = state.value.meeTubePackage ?: return say("MeeTube isn't installed")
         if (!c.meeTube.openShortcut(pkg, shortcut)) c.apps.launch(pkg)
+    }
+
+    // ---- news
+
+    val news: StateFlow<NewsState> = combine(c.news.paper, c.news.taste, c.settings.settings.map { it.newsHidden }.distinctUntilChanged(), c.news.loading, c.news.offline, ::NewsState)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), NewsState())
+    private val _reader = MutableStateFlow<ReaderState?>(null)
+    val reader = _reader.asStateFlow()
+    private var reading: Job? = null
+
+    override fun read(article: Article) {
+        _reader.value = ReaderState(article)
+        _overlay.value = Overlay.Reader
+        reading?.cancel()
+        reading = work.launch {
+            launch { c.news.opened(article) }
+            val (page, offline) = try { c.news.page(article.link) to false } catch (e: IOException) { null to true }
+            _reader.value = ReaderState(article, page, loading = false, offline = offline)
+        }
+    }
+    fun finishedReading(article: Article) { if (article.link != finished) { finished = article.link; work.launch { c.news.finished(article) } } }
+    private var finished: String? = null
+
+    override fun more(article: Article) { work.launch { c.news.more(article); say("You'll see more like this") } }
+    override fun less(article: Article) { work.launch { c.news.less(article); say("You'll see less like this") } }
+    override fun save(article: Article, on: Boolean) { work.launch { c.news.save(article, on) } }
+    override fun hideSource(source: String) { saveSettings { it.copy(newsHidden = it.newsHidden + source) }; say("$source is hidden. Bring it back in Settings, under News") }
+    override fun refreshNews() { work.launch { c.news.refresh(c.settings.current().newsChoice, force = true); if (c.news.offline.value) say("The news couldn't be reached") } }
+    override fun newsSettings() = show(Overlay.Settings)
+    fun newsShown() { work.launch { c.news.open() } }
+    fun forgetNews() { work.launch { c.news.forget(); c.news.refresh(c.settings.current().newsChoice); say("Forgotten. Saved stories are still there") } }
+
+    fun addNewsSite(address: String, added: () -> Unit) {
+        work.launch {
+            val site = try { c.news.find(address) } catch (e: IOException) { return@launch say("That site couldn't be reached") }
+            if (site == null) return@launch say("That site has no news feed the launcher can find")
+            c.settings.update { it.copy(newsSites = it.newsSites + site) }
+            added()
+            say("${site.name} added")
+        }
     }
 
     // ---- one app

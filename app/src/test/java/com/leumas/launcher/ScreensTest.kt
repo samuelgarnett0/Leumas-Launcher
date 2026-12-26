@@ -57,6 +57,9 @@ import com.leumas.launcher.ui.sorter.SorterContent
 import com.leumas.launcher.ui.theme.LeumasTheme
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.test.performScrollTo
 import coil3.imageDecoderEnabled
 import com.leumas.launcher.data.settings.CardNames
 import com.leumas.launcher.data.settings.Folder
@@ -221,6 +224,68 @@ class ScreensTest {
         val bitmap = Bitmap.createBitmap(600, 200, Bitmap.Config.ARGB_8888)
         Canvas(bitmap).drawText("BRAND", 20f, 160f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFFFFFF.toInt(); textSize = 170f; isFakeBoldText = true })
         return File.createTempFile("logo", ".png").also { f -> f.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }.path
+    }
+
+    private val news by lazy {
+        listOf("Pixel 11 gets a surprise camera upgrade in its holiday update" to "9to5Google", "Storm closes northern railways as heavy rain moves in" to "BBC", "The year's best games, chosen by the people who made them" to "Eurogamer",
+            "Late winner sends the visitors top on Boxing Day" to "Sky News", "A long lost film turns up in an attic, and it's wonderful" to "Variety", "Engineers test a bridge that repairs itself" to "Ars Technica", "Museum opens its doors at night" to "BBC")
+            .mapIndexed { i, (title, paper) -> com.leumas.launcher.data.news.Article("https://x/$i", title, "What we know so far.", art(2 * i).takeIf { i != 2 }, paper, System.currentTimeMillis() - i * 5_000_000L, setOf(if (i % 2 == 0) "TECH" else "HEADLINES")) }
+    }
+    private val newsActions = object : com.leumas.launcher.ui.news.NewsActions {
+        override fun read(article: com.leumas.launcher.data.news.Article) = Unit
+        override fun more(article: com.leumas.launcher.data.news.Article) = Unit
+        override fun less(article: com.leumas.launcher.data.news.Article) = Unit
+        override fun save(article: com.leumas.launcher.data.news.Article, on: Boolean) = Unit
+        override fun hideSource(source: String) = Unit
+        override fun refreshNews() = Unit
+        override fun newsSettings() = Unit
+    }
+
+    private fun newsPage(tag: String, unfolded: Boolean) {
+        val home = Samples.home()
+        val state = com.leumas.launcher.ui.news.NewsState(com.leumas.launcher.data.news.NewsRepository.Paper(news, news, 1), com.leumas.launcher.data.news.NewsTaste(read = listOf(news[1].link)))
+        show(home) { com.leumas.launcher.ui.news.NewsPage(state, System.currentTimeMillis(), unfolded, newsActions) { } }
+        shoot("news-$tag")
+        compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Options for this story")).onFirst().performClick()
+        compose.onNodeWithText("Less like this").assertIsDisplayed()
+    }
+    @Test @Config(qualifiers = INNER) fun `the news page, unfolded`() = newsPage("unfolded", true)
+    @Test @Config(qualifiers = COVER) fun `the news page, folded`() = newsPage("folded", false)
+
+    private fun reader(tag: String) {
+        val text = "The council said on Tuesday that the work, which began in spring, would carry on through the winter, and that residents had been told what to expect."
+        fun words(kind: com.leumas.launcher.data.news.Block.Kind, words: String, n: Int = 0) = com.leumas.launcher.data.news.Block.Text(kind, listOf(com.leumas.launcher.data.news.Span(words), com.leumas.launcher.data.news.Span(" More here", link = "https://x")).take(if (n == 1) 2 else 1), n)
+        val page = com.leumas.launcher.data.news.Page(news[0].title, "Sam Writer", news[0].picture, listOf(
+            words(com.leumas.launcher.data.news.Block.Kind.BODY, text, 1), words(com.leumas.launcher.data.news.Block.Kind.HEADING, "What happens next"), words(com.leumas.launcher.data.news.Block.Kind.QUOTE, "We are delighted, and so is everyone here."),
+            words(com.leumas.launcher.data.news.Block.Kind.BULLET, "A first thing to know"), words(com.leumas.launcher.data.news.Block.Kind.BULLET, "And a second"), words(com.leumas.launcher.data.news.Block.Kind.BODY, text)), true)
+        var state by androidx.compose.runtime.mutableStateOf(com.leumas.launcher.ui.news.ReaderState(news[0], page, loading = false))
+        show(Samples.home()) { com.leumas.launcher.ui.news.ReaderScreen(state, System.currentTimeMillis(), true, 1f, newsActions, { }, { }, { }) { } }
+        shoot("reader-$tag")
+        state = com.leumas.launcher.ui.news.ReaderState(news[1], null, loading = false, offline = true)
+        compose.waitForIdle()
+        compose.onNodeWithText("Try again").performScrollTo().assertIsDisplayed(); shoot("reader-none-$tag")
+    }
+    @Test @Config(qualifiers = INNER) fun `reading mode, unfolded`() = reader("unfolded")
+    @Test @Config(qualifiers = COVER) fun `reading mode, folded`() = reader("folded")
+
+    @Test @Config(qualifiers = COVER) fun `going back along a row stops at its start, and only another pull brings the news`() {
+        val state = Samples.home()
+        show(state) { HomeScreen(state, Posture(false), actions, emptyFlow(), true, news = { androidx.compose.material3.Text("The news") }) }
+        val page = compose.onAllNodes(androidx.compose.ui.test.isRoot()).onFirst()
+        fun drag(from: Float, to: Float) { page.performTouchInput { swipe(percentOffset(from, 0.72f), percentOffset(to, 0.72f), 200) }; compose.waitForIdle() }
+        fun atHome() = compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Home")).fetchSemanticsNodes().isNotEmpty()
+        drag(0.7f, 0.4f); drag(0.05f, 0.95f)
+        assertTrue(atHome())
+        drag(0.1f, 0.9f)
+        compose.onNodeWithText("The news").assertIsDisplayed()
+        assertTrue(!atHome())
+    }
+
+    @Test @Config(qualifiers = COVER) fun `a story in the hero`() {
+        val item = HomeItem.News(news[0])
+        val state = Samples.home().copy(news = listOf(item), selected = item)
+        show(state) { HomeScreen(state, Posture(false), actions, emptyFlow(), true) }
+        shoot("hero-news")
     }
 
     @Test @Config(qualifiers = COVER) fun `logos sit on posters`() {

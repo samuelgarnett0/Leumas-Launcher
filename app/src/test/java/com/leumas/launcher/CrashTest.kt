@@ -54,6 +54,8 @@ class CrashTest {
             launcherApps.addActivity(Process.myUserHandle(), info)
         }
         coil3.SingletonImageLoader.setUnsafe(app.newImageLoader(app).newBuilder().allowHardware(false).imageDecoderEnabled(false).crossfade(false).build())
+        // Saved settings outlive a test, so none starts with what another chose.
+        kotlinx.coroutines.runBlocking { app.container.settings.update { com.leumas.launcher.data.settings.LauncherSettings() } }
         scenario = ActivityScenario.launch(MainActivity::class.java)
         scenario.onActivity { vm = ViewModelProvider(it)[LauncherViewModel::class.java] }
         until { vm.state.value.ready && vm.state.value.apps.size == 120 }

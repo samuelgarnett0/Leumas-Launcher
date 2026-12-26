@@ -37,6 +37,16 @@ Then open **Settings › Make it my home screen**.
 11. **Names.** Shown under every card to begin with. Settings › Rows, or a row's page, can keep them only for cards without a poster, or hide them. They can go on the card instead of under it.
 12. **If something goes wrong.** Settings › Problems appears with the reason. It stays on the phone unless you tap Send, and never holds links, which can contain a TV provider's password.
 
+13. **News.** Swipe right from home. See below.
+
+### News
+
+Pull home to the right, or tap a News button on the bottom bar. **For you** puts new stories first, in an order learnt from what you open and finish, and mixes papers and subjects so nothing takes over. The top banner shows a few of them too. A story's menu has **Save**, **More like this**, **Less like this** and **Hide** for its paper.
+
+Stories come from the papers' own public feeds. Settings › News chooses sections, follows people, places, shows or your teams (searched for by name on Bing News), and adds any website that has a feed. What you read is remembered only on the phone, and **Forget what I've read** clears it.
+
+Tapping a story opens it in **reading mode**: its words and pictures, without running anything on the page, so no adverts, pop-ups or trackers come with it. Only what a site shows everyone can be read. Where a story is for subscribers, or its page can't be read, **Open the website** opens it in your browser.
+
 ### Search
 
 Your apps come first and Enter opens the first one whose name starts with what you typed; otherwise it asks Google. Tap a row's title to carry on in that app.

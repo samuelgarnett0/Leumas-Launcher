@@ -26,12 +26,14 @@ fun heroMix(state: HomeState): List<HomeItem> {
         put(HeroSource.TEAMS, matches.take(4))
         put(HeroSource.RELEASES, state.releases.take(if (nuvio >= meeTube) 6 else 3))
         put(HeroSource.VIDEOS, state.videos.take(if (meeTube >= nuvio) 5 else 3))
+        put(HeroSource.NEWS, state.news.take(5))
         put(HeroSource.MUSIC, state.music.take(if (meeTube >= nuvio) 3 else 2))
     }
     val fresh = listOf(HeroSource.RELEASES, HeroSource.VIDEOS).let { if (meeTube > nuvio) it.reversed() else it }
     val order = buildList {
         if (soon) add(HeroSource.TEAMS)
         add(HeroSource.FAVOURITES)
+        add(HeroSource.NEWS)
         add(fresh[0])
         add(HeroSource.CONTINUE)
         if (!soon) add(HeroSource.TEAMS)
@@ -39,5 +41,5 @@ fun heroMix(state: HomeState): List<HomeItem> {
         add(HeroSource.RECENT)
         add(HeroSource.MUSIC)
     }.filter { it in on }.map { lists.getValue(it) }
-    return (0 until (order.maxOfOrNull { it.size } ?: 0)).flatMap { i -> order.mapNotNull { it.getOrNull(i) } }.distinctBy { it.key }.take(16)
+    return (0 until (order.maxOfOrNull { it.size } ?: 0)).flatMap { i -> order.mapNotNull { it.getOrNull(i) } }.distinctBy { it.key }.take(18)
 }

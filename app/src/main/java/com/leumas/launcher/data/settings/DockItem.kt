@@ -6,7 +6,7 @@ import kotlinx.serialization.Serializable
 /** What a button on the bottom bar can do. [icon] names a glyph from ui/home/DockIcons. */
 enum class DockAction(val label: String, val icon: String, val category: Category? = null) {
     HOME("Home", "Home"), SEARCH("Search", "Search"), LIBRARY("Library", "Library"), LIVE_TV("Live TV", "LiveTv"), SPORTS("Sports", "Soccer"),
-    MORE("More", "Grid"), SORTER("Sorter", "Tune"),
+    NEWS("News", "News"), MORE("More", "Grid"), SORTER("Sorter", "Tune"),
     MEDIA("Media", "Movie", Category.MEDIA), GAMING("Gaming", "Controller", Category.GAMING), DAILY("Daily", "Sun", Category.DAILY), TOOLS("Tools", "Build", Category.TOOLS),
     SUBSCRIPTIONS("Subscriptions", "Subscriptions"), SHORTS("Shorts", "Bolt"), VIDEO_SEARCH("MeeTube Search", "Play"), MEETUNE("MeeTune", "Music"),
     /** An app, by package name. */
