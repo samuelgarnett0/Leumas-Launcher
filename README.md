@@ -29,11 +29,13 @@ Then open **Settings › Make it my home screen**.
 4. **Sport.** Pick your teams and competitions in Settings. Nuvio's backup brings your teams with it. Scores can be hidden.
 5. **Continue watching.** Allow notification access in Settings. The launcher reads only what a media player says is playing, and keeps it on the phone.
 
-6. **Rows.** Hold a row's title, or open Settings › Rows, to rename, move, hide or resize it, or to switch its cards between poster, wide and square. **Add widgets** and **Add a row of apps** make your own rows.
-7. **Folders.** One card that opens to show apps, films and series. Add one from a row's page, or hold an app and choose Folder. Common genres are built in. For one service, such as Netflix, paste the link of an add-on that lists it.
+6. **Rows.** Hold a row's title, or open Settings › Rows, to rename, move, hide or resize it, or to switch its cards between poster, wide and square. **Add widgets** and **Add a row of apps** make your own rows. To put things in order, drag the handles or use the arrows: rows in Settings › Rows, and a row's cards on its own page.
+7. **Folders.** One card that opens to show apps, films and series. Add one from a row's page, or hold an app and choose Folder. The card can show the apps' icons, a **binder** of their overlapping cards, one app's picture, or your own from the web or the phone. Common genres are built in. For one service, such as Netflix, paste the link of an add-on that lists it.
 8. **Names.** Hold an app and choose Rename. An empty name brings the original back.
 9. **MeeTube.** MeeTube Music fills itself. MeeTube doesn't share its Recommended page or your subscriptions, so the MeeTube row makes its own: new videos from channels you watch (once notification access is allowed), football clubs you follow, channels you add, and subjects you choose in Settings.
 10. **Bottom bar.** Hold it, or open Settings › Bottom bar. Up to eight buttons, in any order, each opening a page, a kind of app, a folder or any app, with your own name and an icon from the list, the app's own, or a picture from the phone.
+11. **Names.** Shown under every card to begin with. Settings › Rows, or a row's page, can keep them only for cards without a poster, or hide them.
+12. **If something goes wrong.** Settings › Problems appears with the reason. It stays on the phone unless you tap Send, and never holds links, which can contain a TV provider's password.
 
 ### Search
 

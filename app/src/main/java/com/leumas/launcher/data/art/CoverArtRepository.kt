@@ -95,6 +95,8 @@ class CoverArtRepository(
     private val made = File(context.cacheDir, "made")
     private val brandLogos = BrandLogos(File(context.cacheDir, "logos")) { url -> withContext(Dispatchers.IO) { download(url, null) {} } }
     private val gate = Semaphore(3)
+    /** Pictures are drawn one at a time: each is up to 8 MB while it's being made. */
+    private val easel = Semaphore(1)
     private val busy = Collections.synchronizedSet(HashSet<String>())
     /** Apple allows about 20 searches a minute; Wikimedia asks for a gentle pace. */
     private val paces = mapOf(Source.APP_STORE to Pace(3_200), Source.WIKIMEDIA to Pace(600), Source.STEAM to Pace(400), Source.PLAY to Pace(1_500))
@@ -170,16 +172,22 @@ class CoverArtRepository(
 
     suspend fun pinUrl(packageName: String, slot: ArtSlot, url: String): Boolean {
         val clean = url.trim()
-        if (clean.startsWith("data:image/")) {
-            // Search pages put small pictures in the page itself.
-            val bytes = runCatching {
-                val data = clean.substringAfter(',')
-                if (";base64" in clean.substringBefore(',')) Base64.decode(Uri.decode(data), Base64.DEFAULT) else Uri.decode(data).toByteArray()
-            }.getOrNull() ?: return false
-            return withContext(Dispatchers.IO) { save(packageName, slot, bytes, "", "The web", pinned = true) }
-        }
+        // Search pages put small pictures in the page itself.
+        if (clean.startsWith("data:image/")) return inPage(clean)?.let { withContext(Dispatchers.IO) { save(packageName, slot, it, "", "The web", pinned = true) } } ?: false
         if (!clean.startsWith("https://") && !clean.startsWith("http://")) return false
         return pin(packageName, ArtCandidate(slot, clean, clean, 0, 0, "The web"))
+    }
+
+    private fun inPage(link: String): ByteArray? = runCatching {
+        val data = link.substringAfter(',')
+        if (";base64" in link.substringBefore(',')) Base64.decode(Uri.decode(data), Base64.DEFAULT) else Uri.decode(data).toByteArray()
+    }.getOrNull()
+
+    /** A picture on the web that isn't for an app, such as a folder's; null when it can't be fetched. */
+    suspend fun fetch(link: String): ByteArray? = withContext(Dispatchers.IO) {
+        if (link.startsWith("data:image/")) inPage(link)
+        else if (!link.startsWith("https://") && !link.startsWith("http://")) null
+        else try { download(link, runCatching { WebSettings.getDefaultUserAgent(context) }.getOrNull()) {} } catch (_: IOException) { null } catch (_: IllegalArgumentException) { null }
     }
 
     /** Pins a picture from the phone. It's copied, so deleting the original changes nothing. */
@@ -319,8 +327,11 @@ class CoverArtRepository(
         } catch (e: IOException) {
             failed = true
             emptyList()
-        } catch (e: IllegalArgumentException) { // a reply in a shape we don't know
-            Log.w(TAG, "$source sent an unexpected reply for $packageName", e)
+        } catch (e: RuntimeException) { // a reply or a picture in a shape we don't know
+            Log.w(TAG, "$source sent something unexpected for $packageName", e)
+            emptyList()
+        } catch (e: OutOfMemoryError) { // one picture too many; the other sources still count
+            Log.w(TAG, "$source had pictures too large for $packageName")
             emptyList()
         }
 
@@ -423,18 +434,24 @@ class CoverArtRepository(
         }
 
         /** A logo ready to use on a dark card: SVGs drawn, and single-colour ones in white as well. */
-        private fun offers(logo: BrandLogo): List<ArtCandidate> {
+        private suspend fun offers(logo: BrandLogo): List<ArtCandidate> {
             val bytes = fetched(logo.url) ?: return emptyList()
+            return easel.withPermit { offers(logo, bytes) }
+        }
+
+        private fun offers(logo: BrandLogo, bytes: ByteArray): List<ArtCandidate> {
             val picture = ArtMaker.read(bytes, 1200, logo.color) ?: return emptyList()
             val look = ArtMaker.look(picture)
             if (!look.clear && !loose) return emptyList()
             val plain = if (ArtMaker.isSvg(bytes) || logo.color != null) drawn(picture, logo.source) else ArtCandidate(ArtSlot.LOGO, logo.url, logo.url, picture.width, picture.height, logo.source)
             // Coloured with black lettering, which would vanish on a dark card.
-            if (look.clear && !look.single && look.ink > 0.15) return listOf(drawn(ArtMaker.lift(picture), logo.source), plain)
+            if (look.clear && !look.single && look.ink > 0.15) return listOf(drawnOnce(ArtMaker.lift(picture), logo.source), plain)
             if (!look.clear || !look.single || look.light > 0.85) return listOf(plain)
-            val white = drawn(ArtMaker.tint(picture, Color.WHITE), logo.source)
+            val white = drawnOnce(ArtMaker.tint(picture, Color.WHITE), logo.source)
             return if (look.light < 0.2) listOf(white, plain) else listOf(plain, white)
         }
+
+        private fun drawnOnce(picture: Bitmap, source: String, slot: ArtSlot = ArtSlot.LOGO) = try { drawn(picture, source, slot) } finally { picture.recycle() }
 
         private fun drawn(picture: Bitmap, source: String, slot: ArtSlot = ArtSlot.LOGO): ArtCandidate {
             made.mkdirs()
@@ -460,9 +477,9 @@ class CoverArtRepository(
             val color = logos.firstNotNullOfOrNull { it.color } ?: iconAccent(packageName) ?: Color.rgb(88, 96, 180)
             val brand = ArtMaker.Brand(symbol, icon, color)
             val face = ResourcesCompat.getFont(context, R.font.outfit)
-            return ArtMaker.Plain.entries.map { drawn(ArtMaker.plain(color, it), PLAIN, ArtSlot.HERO) } +
-                listOf(ArtSlot.GRID, ArtSlot.HERO).flatMap { slot -> ArtMaker.Style.entries.map { drawn(ArtMaker.draw(brand, slot, it), MADE, slot) } } +
-                drawn(ArtMaker.nameLogo(brand, label, face, withMark = false), MADE) + drawn(ArtMaker.nameLogo(brand, label, face, withMark = true), MADE)
+            return easel.withPermit { ArtMaker.Plain.entries.map { drawnOnce(ArtMaker.plain(color, it), PLAIN, ArtSlot.HERO) } +
+                listOf(ArtSlot.GRID, ArtSlot.HERO).flatMap { slot -> ArtMaker.Style.entries.map { drawnOnce(ArtMaker.draw(brand, slot, it), MADE, slot) } } +
+                drawnOnce(ArtMaker.nameLogo(brand, label, face, withMark = false), MADE) + drawnOnce(ArtMaker.nameLogo(brand, label, face, withMark = true), MADE) }
         }
 
         private val got = java.util.concurrent.ConcurrentHashMap<String, ByteArray>()

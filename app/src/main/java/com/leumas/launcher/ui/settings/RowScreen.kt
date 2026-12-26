@@ -20,7 +20,12 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -40,12 +45,17 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.leumas.launcher.data.apps.WidgetChoice
 import com.leumas.launcher.data.apps.Widgets
+import com.leumas.launcher.data.settings.CardNames
 import com.leumas.launcher.data.settings.CardShape
 import com.leumas.launcher.data.settings.HomeRow
 import com.leumas.launcher.data.settings.RowKind
 import com.leumas.launcher.data.settings.RowSize
 import com.leumas.launcher.data.settings.WidgetSpot
+import com.leumas.launcher.data.settings.arranged
 import com.leumas.launcher.icons.AppIcon
+import com.leumas.launcher.ui.HomeItem
+import com.leumas.launcher.ui.components.OrderList
+import com.leumas.launcher.ui.home.appCards
 import com.leumas.launcher.ui.HomeState
 import com.leumas.launcher.ui.LauncherViewModel
 import com.leumas.launcher.ui.Overlay
@@ -72,7 +82,7 @@ fun RowScreen(id: String, state: HomeState, posture: Posture, system: SystemHook
     Column(Modifier.fillMaxSize().padding(top = 10.dp), Arrangement.spacedBy(12.dp)) {
         OverlayBar(row.title, vm::back, Modifier.padding(horizontal = side))
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(side, 0.dp, side, 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            item { LookSection(row, vm) }
+            item { LookSection(row, state, vm) }
             if (row.kind.isApps) item {
                 Section("Folders", "A folder is one card that opens to show apps, films and series.") {
                     Pills {
@@ -81,9 +91,14 @@ fun RowScreen(id: String, state: HomeState, posture: Posture, system: SystemHook
                     }
                 }
             }
+            if (row.kind.isApps) item { OrderSection(row, state, vm) }
             when (row.kind) {
                 RowKind.APPS -> item { AppsSection(row, state, vm) }
                 RowKind.CHANNELS -> item {
+                    if (row.groups.size > 1) Section("Order", "Drag the handles, or use the arrows.") {
+                        OrderList(row.groups, { it }, { it }, { keys -> vm.editRow(row.id) { it.copy(groups = it.groups.arranged(keys) { g -> g }) } }) { OrderName(it) }
+                    }
+                    if (row.groups.size > 1) androidx.compose.foundation.layout.Spacer(Modifier.size(14.dp))
                     Section("Channel groups", if (state.tvGroups.isEmpty()) "Add your live TV in Settings first." else "The first channels of each group you choose.") {
                         GlassField(query, { query = it }, "Search ${state.tvGroups.size} groups")
                         Pills {
@@ -104,7 +119,7 @@ fun RowScreen(id: String, state: HomeState, posture: Posture, system: SystemHook
                             if (widgets == null) Note("Finding widgets…")
                         }
                     }
-                    items(widgets.orEmpty().filter { query.isBlank() || "${it.app} ${it.label}".contains(query.trim(), true) }, key = { it.info.provider.flattenToString() + it.label }) { choice ->
+                    items(widgets.orEmpty().distinctBy { "${it.info.provider.flattenToString()} ${it.info.profile} ${it.label}" }.filter { query.isBlank() || "${it.app} ${it.label}".contains(query.trim(), true) }, key = { "${it.info.provider.flattenToString()} ${it.info.profile} ${it.label}" }) { choice ->
                         ChoiceRow(choice) { system.addWidget(row.id, choice) }
                     }
                 }
@@ -115,13 +130,20 @@ fun RowScreen(id: String, state: HomeState, posture: Posture, system: SystemHook
 }
 
 @Composable
-private fun LookSection(row: HomeRow, vm: LauncherViewModel) = Section("Look", if (row.kind.custom) "Your own row." else "Leave the name empty to use \"${row.kind.label}\".") {
+private fun LookSection(row: HomeRow, state: HomeState, vm: LauncherViewModel) = Section("Look", if (row.kind.custom) "Your own row." else "Leave the name empty to use \"${row.kind.label}\".") {
     var name by remember(row.id) { mutableStateOf(row.name) }
     GlassField(name, { name = it; vm.editRow(row.id) { r -> r.copy(name = it.trim()) } }, "Name")
     if (row.kind != RowKind.WIDGETS) Pills { CardShape.entries.forEach { s -> Pill(s.label, selected = row.shape == s) { vm.editRow(row.id) { it.copy(shape = s) } } } }
     Pills { RowSize.entries.forEach { s -> Pill(s.label, selected = row.size == s) { vm.editRow(row.id) { it.copy(size = s) } } } }
+    if (row.kind.hasNames && row.shape != CardShape.WIDE) {
+        Text("Names under the cards", style = MaterialTheme.typography.titleSmall)
+        NamePills(row.names) { n -> vm.editRow(row.id) { it.copy(names = n) } }
+    }
     Pills {
         Pill(if (row.hidden) "Show on home" else "Hide from home") { vm.editRow(row.id) { it.copy(hidden = !it.hidden) } }
+        val at = state.settings.rows.indexOfFirst { it.id == row.id }
+        Pill("Move row up", icon = Icons.Rounded.KeyboardArrowUp, enabled = at > 0) { vm.moveRow(row.id, -1) }
+        Pill("Move row down", icon = Icons.Rounded.KeyboardArrowDown, enabled = at < state.settings.rows.lastIndex) { vm.moveRow(row.id, 1) }
         if (row.kind.custom) Pill("Delete row", icon = Icons.Rounded.Delete) { vm.deleteRow(row) }
     }
 }
@@ -129,7 +151,7 @@ private fun LookSection(row: HomeRow, vm: LauncherViewModel) = Section("Look", i
 @Composable
 private fun AppsSection(row: HomeRow, state: HomeState, vm: LauncherViewModel) {
     var query by remember(row.id) { mutableStateOf("") }
-    Section("Apps", "They appear in the order you pick them.") {
+    Section("Apps", "Tap to add one, and tap a chosen one to take it off.") {
         val chosen = row.apps.mapNotNull { pkg -> state.apps.firstOrNull { it.packageName == pkg } }
         if (chosen.isNotEmpty()) Pills {
             chosen.forEach { app -> Pill(app.title, icon = Icons.Rounded.Close, selected = true) { vm.editRow(row.id) { it.copy(apps = it.apps - app.packageName) } } }
@@ -139,6 +161,29 @@ private fun AppsSection(row: HomeRow, state: HomeState, vm: LauncherViewModel) {
             state.apps.filter { it.packageName !in row.apps && it.title.contains(query.trim(), true) }.sortedBy { it.title.lowercase() }.forEach { app ->
                 Pill(app.title, icon = Icons.Rounded.Add) { vm.editRow(row.id) { it.copy(apps = it.apps + app.packageName) } }
             }
+        }
+    }
+}
+
+@Composable
+internal fun NamePills(chosen: CardNames?, onPick: (CardNames) -> Unit) = Pills { CardNames.entries.forEach { n -> Pill(n.label, selected = chosen == n) { onPick(n) } } }
+
+@Composable
+internal fun androidx.compose.foundation.layout.RowScope.OrderName(name: String) =
+    Text(name, Modifier.weight(1f).padding(horizontal = 8.dp), style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+/** The row's cards, to put in any order. */
+@Composable
+private fun OrderSection(row: HomeRow, state: HomeState, vm: LauncherViewModel) {
+    val cards = appCards(row, state)
+    if (cards.size < 2) return
+    Section("Order", "Drag the handles, or use the arrows. New ones go at the end.") {
+        if (row.order.isNotEmpty()) Pills { Pill("Back to the usual order", icon = Icons.Rounded.Refresh) { vm.arrange(row.id, emptyList()) } }
+        OrderList(cards, { it.key }, { it.title }, { keys -> vm.arrange(row.id, keys) }) { card ->
+            val pkg = (card as? HomeItem.App)?.packageName
+            if (pkg != null) AsyncImage(AppIcon(pkg), null, Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)))
+            else Icon(Icons.Rounded.Folder, null, Modifier.size(32.dp).padding(4.dp))
+            OrderName(card.title.ifBlank { "Folder" })
         }
     }
 }

@@ -2,6 +2,7 @@ package com.leumas.launcher.data.apps
 
 import android.annotation.SuppressLint
 import android.appwidget.AppWidgetHost
+import com.leumas.launcher.data.Troubles
 import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetManager
 import android.appwidget.AppWidgetProviderInfo
@@ -41,7 +42,8 @@ class Widgets(private val context: Context) {
     fun info(id: Int): AppWidgetProviderInfo? = manager.getAppWidgetInfo(id)
 
     fun view(context: Context, spot: WidgetSpot): AppWidgetHostView? =
-        info(spot.id)?.let { host.createView(context, spot.id, it).apply { setPadding(0, 0, 0, 0) } }
+        // Another app draws this, so it can fail in ways of its own.
+        runCatching { info(spot.id)?.let { host.createView(context, spot.id, it).apply { setPadding(0, 0, 0, 0) } } }.onFailure { Troubles.note(context, it) }.getOrNull()
 
     fun delete(id: Int) { runCatching { host.deleteAppWidgetId(id) } }
 

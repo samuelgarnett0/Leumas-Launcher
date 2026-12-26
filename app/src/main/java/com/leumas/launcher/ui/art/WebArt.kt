@@ -2,7 +2,10 @@ package com.leumas.launcher.ui.art
 
 import android.annotation.SuppressLint
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -34,14 +37,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import com.leumas.launcher.data.Troubles
 import com.leumas.launcher.data.db.ArtSlot
 import com.leumas.launcher.ui.LauncherViewModel
 import com.leumas.launcher.ui.PickerState
+import com.leumas.launcher.ui.components.CentredNote
 import com.leumas.launcher.ui.components.GlassIconButton
 import com.leumas.launcher.ui.components.Pill
 import com.leumas.launcher.ui.theme.Ink
@@ -54,14 +60,25 @@ private enum class Engine(val label: String, val search: String) {
 
 private val ArtSlot.words get() = when (this) { ArtSlot.GRID -> "poster"; ArtSlot.HERO -> "banner wallpaper"; ArtSlot.LOGO -> "logo png transparent" }
 
-/** Image search without leaving the launcher: hold any picture on any page to use it. */
+/** Image search for an app's artwork. */
 @Composable
-fun WebArt(picker: PickerState, title: String, vm: LauncherViewModel) = Dialog({ vm.webArt(false) }, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
+fun WebArt(picker: PickerState, title: String, vm: LauncherViewModel) = WebPictures(
+    "${picker.query.ifBlank { title }} ${picker.slot.words}", "Use it for $title as a",
+    listOf(ArtSlot.GRID to "Poster", ArtSlot.HERO to "Banner", ArtSlot.LOGO to "Logo").map { (slot, name) -> WebUse(name, slot == picker.slot) { vm.pinFromWeb(it, slot) } },
+    { vm.webArt(false) },
+) { vm.webArt(false); vm.webClosed() }
+
+/** Something a picture from the web can be used for. */
+class WebUse(val label: String, val usual: Boolean, val use: (String) -> Unit)
+
+/** Image search without leaving the launcher: hold any picture on any page to use it. [onLost] is when the page's own process has died. */
+@Composable
+fun WebPictures(words: String, prompt: String, uses: List<WebUse>, onClose: () -> Unit, onLost: () -> Unit) = Dialog(onClose, DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)) {
     var engine by remember { mutableStateOf(Engine.GOOGLE) }
     var held by remember { mutableStateOf<String?>(null) }
     var web by remember { mutableStateOf<WebView?>(null) }
-    fun link(e: Engine) = e.search + Uri.encode("${picker.query.ifBlank { title }} ${picker.slot.words}")
-    fun back() { when { held != null -> held = null; web?.canGoBack() == true -> web?.goBack(); else -> vm.webArt(false) } }
+    fun link(e: Engine) = e.search + Uri.encode(words)
+    fun back() { when { held != null -> held = null; web?.canGoBack() == true -> web?.goBack(); else -> onClose() } }
     BackHandler { back() }
     Column(Modifier.fillMaxSize().background(Ink).safeDrawingPadding()) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
@@ -69,9 +86,13 @@ fun WebArt(picker: PickerState, title: String, vm: LauncherViewModel) = Dialog({
             Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
                 Engine.entries.forEach { e -> Pill(e.label, selected = engine == e) { engine = e; held = null; web?.loadUrl(link(e)) } }
             }
-            GlassIconButton(Icons.Rounded.Close, "Close web search") { vm.webArt(false) }
+            GlassIconButton(Icons.Rounded.Close, "Close web search") { onClose() }
         }
-        AndroidView({ context -> page(context) { held = it }.also { web = it; it.loadUrl(link(engine)) } }, Modifier.weight(1f).fillMaxWidth(), onRelease = { it.destroy() })
+        // Android's web viewer may be missing, or halfway through an update.
+        val context = LocalContext.current
+        val view = remember { runCatching { page(context, { held = it }, { web = null; onLost() }) }.onFailure { Troubles.note(context, it) }.getOrNull() }
+        if (view == null) CentredNote("The web can't be shown", "Android System WebView is missing or being updated. Try again in a minute.", Modifier.weight(1f))
+        else AndroidView({ view.also { web = it; it.loadUrl(link(engine)) } }, Modifier.weight(1f).fillMaxWidth(), onRelease = { web = null; it.destroy() })
         val picture = held
         if (picture == null) Text(
             "Hold a picture to use it. Open it first for the full size.", Modifier.padding(16.dp).align(Alignment.CenterHorizontally),
@@ -79,9 +100,9 @@ fun WebArt(picker: PickerState, title: String, vm: LauncherViewModel) = Dialog({
         ) else Row(Modifier.padding(12.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
             Box(Modifier.size(72.dp).clip(RoundedCornerShape(12.dp))) { AsyncImage(picture, "The picture you held", Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Use it for $title as a", style = MaterialTheme.typography.titleSmall)
+                Text(prompt, style = MaterialTheme.typography.titleSmall)
                 Row(Modifier.horizontalScroll(rememberScrollState()), Arrangement.spacedBy(8.dp)) {
-                    listOf(ArtSlot.GRID to "Poster", ArtSlot.HERO to "Banner", ArtSlot.LOGO to "Logo").forEach { (slot, name) -> Pill(name, selected = slot == picker.slot) { vm.pinFromWeb(picture, slot) } }
+                    uses.forEach { u -> Pill(u.label, selected = u.usual) { u.use(picture) } }
                 }
             }
         }
@@ -89,7 +110,7 @@ fun WebArt(picker: PickerState, title: String, vm: LauncherViewModel) = Dialog({
 }
 
 @SuppressLint("SetJavaScriptEnabled") // the search pages need it; nothing of the launcher's is exposed to them
-private fun page(context: android.content.Context, onHold: (String) -> Unit) = WebView(context).apply {
+internal fun page(context: android.content.Context, onHold: (String) -> Unit, onLost: () -> Unit) = WebView(context).apply {
     layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
     settings.javaScriptEnabled = true
     settings.domStorageEnabled = true
@@ -98,6 +119,9 @@ private fun page(context: android.content.Context, onHold: (String) -> Unit) = W
     webViewClient = object : WebViewClient() {
         // Stay on web pages: never hand a page's link to another app.
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) = request.url.scheme != "https" && request.url.scheme != "http"
+
+        // Heavy pages can make Android end the page's process. Left alone, that takes the whole launcher with it.
+        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean { Handler(Looper.getMainLooper()).post(onLost); return true }
     }
     setOnLongClickListener {
         val hit = hitTestResult

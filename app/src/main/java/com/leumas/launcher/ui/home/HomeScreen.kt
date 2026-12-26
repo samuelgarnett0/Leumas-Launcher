@@ -65,7 +65,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.leumas.launcher.data.apps.Widgets
 import com.leumas.launcher.data.media.MeeTubeConnector
+import com.leumas.launcher.data.settings.CardNames
 import com.leumas.launcher.data.settings.CardShape
+import com.leumas.launcher.data.settings.arranged
 import com.leumas.launcher.data.settings.HomeRow
 import com.leumas.launcher.data.settings.RowKind
 import com.leumas.launcher.ui.HomeActions
@@ -77,7 +79,10 @@ import com.leumas.launcher.ui.components.AppCapsule
 import com.leumas.launcher.ui.components.CentredNote
 import com.leumas.launcher.ui.components.ChannelCard
 import com.leumas.launcher.ui.components.CoverCard
+import com.leumas.launcher.ui.components.BinderCard
 import com.leumas.launcher.ui.components.FolderCard
+import com.leumas.launcher.ui.components.binder
+import com.leumas.launcher.ui.components.folderWidth
 import com.leumas.launcher.ui.components.GameCard
 import com.leumas.launcher.ui.components.LocalHaze
 import com.leumas.launcher.ui.components.PosterCard
@@ -135,20 +140,32 @@ private class Shelf(
     val tiles: List<Pair<String, () -> Unit>> = emptyList(), val more: (() -> Unit)? = null,
 )
 
+/** The cards of a row of apps and folders, in the order set by hand if there is one. */
+internal fun appCards(row: HomeRow, state: HomeState): List<HomeItem> {
+    val folders = state.settings.folders.filter { it.row == row.id }
+        .map { f -> HomeItem.Folder(f, f.apps.mapNotNull { pkg -> state.apps.firstOrNull { it.packageName == pkg } }) }
+    val apps = when (row.kind) {
+        RowKind.FAVOURITES -> state.favourites
+        RowKind.APPS -> row.apps.mapNotNull { pkg -> state.apps.firstOrNull { it.packageName == pkg } }
+        else -> {
+            val filed = state.settings.folders.flatMap { it.apps }.toSet()
+            state.apps.filter { it.category == row.kind.category && it.packageName !in filed }.sortedByDescending { it.saved.favourite }
+        }
+    }
+    return (folders + apps).arranged(row.order, HomeItem::key)
+}
+
 /** The carousels to show, in the chosen order. Empty ones are left out, except your own, which offer to be filled. */
 private fun rowsFor(state: HomeState, actions: HomeActions): List<Shelf> = state.settings.rows.filterNot { it.hidden }.map { row ->
-    val filed = state.settings.folders.flatMap { it.apps }.toSet()
     val category = row.kind.category
     fun shortcuts(vararg which: MeeTubeConnector.Shortcut) =
         if (state.meeTubePackage == null) emptyList() else which.map { it.label to { actions.openMeeTube(it) } }
     val edit = { actions.show(Overlay.Row(row.id)) }
-    val folders = state.settings.folders.filter { it.row == row.id }
-        .map { f -> HomeItem.Folder(f, f.apps.mapNotNull { pkg -> state.apps.firstOrNull { it.packageName == pkg } }) }
     when (row.kind) {
-        RowKind.FAVOURITES -> Shelf(row, folders + state.favourites)
+        RowKind.FAVOURITES -> Shelf(row, appCards(row, state))
         RowKind.CONTINUE -> Shelf(row, state.watching.take(6) + state.recents, if (state.watching.isEmpty() && row.name.isBlank()) "Recently Opened" else row.title)
         RowKind.MEDIA, RowKind.GAMING, RowKind.DAILY, RowKind.TOOLS ->
-            Shelf(row, folders + state.apps.filter { it.category == category && it.packageName !in filed }.sortedByDescending { it.saved.favourite }, more = { actions.show(Overlay.Drawer(category)) })
+            Shelf(row, appCards(row, state), more = { actions.show(Overlay.Drawer(category)) })
         RowKind.SPORT -> Shelf(row, state.games, more = actions::openSports.takeIf { state.nuvioPackage != null })
         RowKind.TV -> Shelf(row, state.channels, more = { actions.show(Overlay.LiveTv) })
         RowKind.NEW_RELEASES -> Shelf(row, state.releases)
@@ -158,13 +175,15 @@ private fun rowsFor(state: HomeState, actions: HomeActions): List<Shelf> = state
             row, state.videos, tiles = shortcuts(MeeTubeConnector.Shortcut.SUBSCRIPTIONS, MeeTubeConnector.Shortcut.SHORTS, MeeTubeConnector.Shortcut.SEARCH),
         )
         RowKind.MUSIC -> Shelf(row, state.music, tiles = shortcuts(MeeTubeConnector.Shortcut.MEETUNE))
-        RowKind.APPS -> row.apps.mapNotNull { pkg -> state.apps.firstOrNull { it.packageName == pkg } }
-            .let { Shelf(row, folders + it, tiles = if (it.isEmpty() && folders.isEmpty()) listOf("Add apps" to edit) else emptyList(), more = edit) }
+        RowKind.APPS -> appCards(row, state)
+            .let { Shelf(row, it, tiles = if (it.isEmpty()) listOf("Add apps" to edit) else emptyList(), more = edit) }
         RowKind.CHANNELS -> row.groups.flatMap { state.groupChannels[it].orEmpty() }
             .let { Shelf(row, it, tiles = if (it.isEmpty()) listOf("Choose groups" to edit) else emptyList(), more = edit) }
         RowKind.WIDGETS -> Shelf(row, row.widgets.map(HomeItem::Widget), tiles = if (row.widgets.isEmpty()) listOf("Add a widget" to edit) else emptyList(), more = edit)
     }
 }.filter { it.items.isNotEmpty() || it.tiles.isNotEmpty() }
+    // One channel can be in two of a row's groups.
+    .map { Shelf(it.row, it.items.distinctBy(HomeItem::key), it.title, it.ranked, it.tiles, it.more) }
 
 @Composable
 private fun ShelfRow(shelf: Shelf, state: HomeState, side: Dp, actions: HomeActions, modifier: Modifier) {
@@ -210,27 +229,31 @@ private fun Card(item: HomeItem, row: HomeRow, rank: Int?, size: DpSize, state: 
     val open = { actions.open(item) }
     val wide = row.shape == CardShape.WIDE
     val flat = modifier.size(size)
+    fun named(pictured: Boolean) = when (row.names) { CardNames.ALWAYS -> true; CardNames.NEEDED -> !pictured; CardNames.NEVER -> false }
     when (item) {
         is HomeItem.App -> {
             val menu = { actions.menu(item) }
             if (row.kind == RowKind.CONTINUE) AppCapsule(item, lastOpened(item.saved.lastOpened, state.now), selected, open, menu, flat, focus)
             else if (wide) AppCapsule(item, null, selected, open, menu, flat, focus, brand = true)
-            else Captioned(item.title, null, size, modifier) { PosterCard(item, selected, open, menu, it, focus, caption = false) }
+            else Captioned(item.title.takeIf { named(item.grid != null) }, null, size, modifier) { PosterCard(item, selected, open, menu, it, focus, caption = false) }
         }
         is HomeItem.Folder -> {
             val menu = { actions.show(Overlay.FolderEdit(item.folder.id)) }
-            if (wide) FolderCard(item, open, menu, flat, named = true)
-            else Captioned(item.title, null, size, modifier) { FolderCard(item, open, menu, it, named = false) }
+            val name = named(item.folder.picture != null)
+            val room = DpSize(folderWidth(item, size.width), size.height)
+            if (item.binder) Captioned(item.title.takeIf { name }, null, room, modifier) { BinderCard(item, wide, size, open, menu, it) }
+            else if (wide) FolderCard(item, open, menu, flat, wide = true, named = name)
+            else Captioned(item.title.takeIf { name }, null, size, modifier) { FolderCard(item, open, menu, it) }
         }
         is HomeItem.Watching -> WatchingCard(item, selected, open, flat, focus)
         is HomeItem.Channel -> ChannelCard(item, state.now, selected, open, flat, focus)
         is HomeItem.Game -> GameCard(item, state.settings.hideScores, selected, open, flat, focus)
         is HomeItem.Video ->
             if (wide) VideoCard(item, selected, open, flat, focus)
-            else Captioned(item.title, item.video.subtitle, size, modifier) { CoverCard(item, selected, open, it, focus) }
+            else Captioned(item.title.takeIf { named(false) }, item.video.subtitle, size, modifier) { CoverCard(item, selected, open, it, focus) }
         is HomeItem.Release ->
             if (wide) ReleaseCard(item, rank, releaseTag(item, state.now), selected, open, flat, focus, wide = true)
-            else Captioned(item.title, null, size, modifier) { ReleaseCard(item, rank, releaseTag(item, state.now), selected, open, it, focus) }
+            else Captioned(item.title.takeIf { named(item.info.poster != null) }, null, size, modifier) { ReleaseCard(item, rank, releaseTag(item, state.now), selected, open, it, focus) }
         is HomeItem.Widget -> WidgetCard(item, row.size.scale, actions, edit, modifier)
     }
 }
@@ -248,15 +271,16 @@ private fun WidgetCard(item: HomeItem.Widget, scale: Float, actions: HomeActions
         }
         return
     }
-    LaunchedEffect(view, width, height) { view.updateAppWidgetSize(Widgets.size(width, height), listOf(android.util.SizeF(width.toFloat(), height.toFloat()))) }
+    LaunchedEffect(view, width, height) { runCatching { view.updateAppWidgetSize(Widgets.size(width, height), listOf(android.util.SizeF(width.toFloat(), height.toFloat()))) } }
     AndroidView({ view }, modifier.size(width.dp, height.dp).clip(RoundedCornerShape(16.dp)), update = { it.onHold = edit })
 }
 
 @Composable
-private fun Captioned(title: String, subtitle: String?, size: DpSize, modifier: Modifier, card: @Composable (Modifier) -> Unit) {
+private fun Captioned(title: String?, subtitle: String?, size: DpSize, modifier: Modifier, card: @Composable (Modifier) -> Unit) {
     Column(modifier.width(size.width)) {
         card(Modifier.size(size))
-        // The card itself is read out with its name.
+        // The card itself is read out with its name, so nothing is lost without one here.
+        if (title == null) return@Column
         Text(
             title, Modifier.padding(top = 7.dp).clearAndSetSemantics { }, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.92f),
             maxLines = 1, overflow = TextOverflow.Ellipsis,

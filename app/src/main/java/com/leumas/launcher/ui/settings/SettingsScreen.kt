@@ -2,6 +2,14 @@ package com.leumas.launcher.ui.settings
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import android.content.Intent
+import com.leumas.launcher.data.Troubles
+import com.leumas.launcher.data.settings.arranged
+import com.leumas.launcher.ui.components.OrderList
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -81,6 +89,7 @@ fun SettingsScreen(state: HomeState, live: LiveBrowserState, posture: Posture, s
             item { SportSection(state, vm) }
             item { TeamsSection(state, vm) }
             item { MediaSection(state, system, vm) }
+            item { TroublesSection(vm) }
             if (state.binned.isNotEmpty()) item {
                 Section("Bin", "Hidden from the home screen and search. Still installed.") {
                     state.binned.forEach { app -> BinRow(app, { vm.uninstall(app) }, { vm.bin(app, false) }) }
@@ -142,23 +151,39 @@ private fun RowsSection(state: HomeState, vm: LauncherViewModel) = Section(
         Pill("Add a row of apps", icon = Icons.Rounded.Add) { vm.addRow(RowKind.APPS) }
         Pill("Add TV channels", icon = Icons.Rounded.Add) { vm.addRow(RowKind.CHANNELS) }
     }
-    Column {
-        state.settings.rows.forEach { row ->
-            androidx.compose.runtime.key(row.id) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    GlassIconButton(Icons.Rounded.KeyboardArrowUp, "Move ${row.title} up", bare = true) { vm.moveRow(row.id, -1) }
-                    GlassIconButton(Icons.Rounded.KeyboardArrowDown, "Move ${row.title} down", bare = true) { vm.moveRow(row.id, 1) }
-                    Column(Modifier.weight(1f).clickable(onClickLabel = "Change this row") { vm.show(Overlay.Row(row.id, fromSettings = true)) }.padding(8.dp)) {
-                        Text(row.title, style = MaterialTheme.typography.titleSmall)
-                        Text(
-                            if (row.kind == RowKind.WIDGETS) "${row.widgets.size} widgets" else "${row.shape.label}, ${row.size.label.lowercase()}",
-                            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                    Box(Modifier.toggleable(!row.hidden, role = Role.Switch) { on -> vm.editRow(row.id) { it.copy(hidden = !on) } }.semantics { contentDescription = "Show ${row.title}" }) { GlassSwitch(!row.hidden) }
-                }
-            }
+    Text("Names under the cards", style = MaterialTheme.typography.titleSmall)
+    NamePills(state.settings.rows.filter { it.kind.hasNames }.map { it.names }.distinct().singleOrNull()) { n -> vm.saveSettings { s -> s.copy(rows = s.rows.map { it.copy(names = n) }) } }
+    OrderList(state.settings.rows, { it.id }, { it.title }, { keys -> vm.saveSettings { s -> s.copy(rows = s.rows.arranged(keys) { it.id }) } }) { row ->
+        Column(Modifier.weight(1f).clickable(onClickLabel = "Change this row") { vm.show(Overlay.Row(row.id, fromSettings = true)) }.padding(8.dp)) {
+            Text(row.title, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                if (row.kind == RowKind.WIDGETS) "${row.widgets.size} widgets" else "${row.shape.label}, ${row.size.label.lowercase()}",
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1,
+            )
         }
+        Box(Modifier.toggleable(!row.hidden, role = Role.Switch) { on -> vm.editRow(row.id) { it.copy(hidden = !on) } }.semantics { contentDescription = "Show ${row.title}" }) { GlassSwitch(!row.hidden) }
+    }
+}
+
+/** Why it last closed by itself, or what it got past. */
+@Composable
+private fun TroublesSection(vm: LauncherViewModel) {
+    var found by remember { mutableStateOf<List<String>>(emptyList()) }
+    val scope = rememberCoroutineScope()
+    val context = LocalContext.current
+    LaunchedEffect(Unit) { found = vm.troubles() }
+    if (found.isEmpty()) return
+    var open by remember { mutableStateOf(false) }
+    Section("Problems", "What went wrong most recently. It stays on this phone unless you send it.") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Pill(if (open) "Hide" else "Show") { open = !open }
+            Pill("Send") {
+                val send = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, Troubles.report(found))
+                runCatching { context.startActivity(Intent.createChooser(send, "Send the details").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+            }
+            Pill("Clear") { scope.launch { vm.clearTroubles(); found = emptyList() } }
+        }
+        if (open) found.forEach { Text(it, style = MaterialTheme.typography.bodySmall) }
     }
 }
 

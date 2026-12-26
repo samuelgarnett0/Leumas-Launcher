@@ -105,7 +105,7 @@ private fun GroupList(live: LiveBrowserState, state: HomeState, vm: LauncherView
     LazyColumn(modifier.fillMaxHeight(), contentPadding = padding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         if (starred.isNotEmpty()) item(key = "starred") { GroupCard("Favourites", Icons.Rounded.Star, starred.mapNotNull { it.logo }, null, live.open == LiveGroup.Starred) { vm.openGroup(LiveGroup.Starred) } }
         if (recent.isNotEmpty()) item(key = "recent") { GroupCard("Recently watched", Icons.Rounded.History, recent.mapNotNull { it.logo }, null, live.open == LiveGroup.Recent) { vm.openGroup(LiveGroup.Recent) } }
-        items(live.groups, key = { "group:" + it.name }) { group ->
+        items(live.groups.distinctBy { it.name }, key = { "group:" + it.name }) { group ->
             val it = LiveGroup.Named(group.name)
             GroupCard(group.name, Icons.Rounded.LiveTv, live.logos[group.name].orEmpty(), group.count, live.open == it) { vm.openGroup(it) }
         }
@@ -147,7 +147,7 @@ private fun ColumnScope.Channels(live: LiveBrowserState, state: HomeState, vm: L
         GridCells.Adaptive(300.dp), Modifier.fillMaxWidth().weight(1f), contentPadding = padding,
         horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        items(live.channels, key = { it.key }) { channel -> ChannelRow(channel, { vm.openChannel(channel) }, { vm.toggleFavourite(channel) }) }
+        items(live.channels.distinctBy { it.key }, key = { it.key }) { channel -> ChannelRow(channel, { vm.openChannel(channel) }, { vm.toggleFavourite(channel) }) }
     }
 }
 

@@ -17,6 +17,7 @@ import coil3.fetch.Fetcher
 import coil3.fetch.ImageFetchResult
 import coil3.key.Keyer
 import coil3.request.Options
+import coil3.size.Dimension
 
 /** Ask Coil for an app's icon with this. [bleed] gives the adaptive icon's layers without the mask. */
 data class AppIcon(val packageName: String, val bleed: Boolean = false)
@@ -30,17 +31,20 @@ object AppIcons {
     }.getOrNull() ?: runCatching { context.packageManager.getApplicationIcon(packageName) }.getOrNull()
 }
 
-class AppIconFetcher(private val data: AppIcon, private val context: Context) : Fetcher {
+class AppIconFetcher(private val data: AppIcon, private val options: Options, private val context: Context) : Fetcher {
     override suspend fun fetch(): FetchResult? {
         val icon = AppIcons.load(context, data.packageName) ?: return null
+        // A page of full-size icons would be hundreds of megabytes.
+        val asked = maxOf((options.size.width as? Dimension.Pixels)?.px ?: 0, (options.size.height as? Dimension.Pixels)?.px ?: 0)
+        val side = if (asked == 0) SIZE else asked.coerceIn(96, SIZE)
         val drawable = if (data.bleed && icon is AdaptiveIconDrawable) {
             LayerDrawable(listOfNotNull(icon.background, icon.foreground).toTypedArray())
         } else icon
-        return ImageFetchResult(drawable.toBitmap(SIZE, SIZE, Bitmap.Config.ARGB_8888).asImage(), true, DataSource.DISK)
+        return ImageFetchResult(drawable.toBitmap(side, side, Bitmap.Config.ARGB_8888).asImage(), side < SIZE, DataSource.DISK)
     }
 
     class Factory(private val context: Context) : Fetcher.Factory<AppIcon> {
-        override fun create(data: AppIcon, options: Options, imageLoader: ImageLoader) = AppIconFetcher(data, context)
+        override fun create(data: AppIcon, options: Options, imageLoader: ImageLoader) = AppIconFetcher(data, options, context)
     }
 
     object IconKeyer : Keyer<AppIcon> {

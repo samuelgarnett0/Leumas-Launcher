@@ -9,7 +9,9 @@ import coil3.disk.DiskCache
 import coil3.disk.directory
 import coil3.network.okhttp.OkHttpNetworkFetcherFactory
 import coil3.request.crossfade
+import com.leumas.launcher.data.Troubles
 import com.leumas.launcher.data.art.TitleMatch
+import kotlinx.coroutines.CoroutineExceptionHandler
 import com.leumas.launcher.data.media.CinemetaApi
 import com.leumas.launcher.data.search.SearchRepository
 import com.leumas.launcher.data.apps.AppRepository
@@ -40,6 +42,11 @@ import java.util.concurrent.TimeUnit
 class LauncherApp : Application(), SingletonImageLoader.Factory {
     val container by lazy { AppContainer(this) }
 
+    override fun onCreate() {
+        super.onCreate()
+        Troubles.watch(this)
+    }
+
     override fun newImageLoader(context: PlatformContext): ImageLoader = ImageLoader.Builder(context)
         .components {
             add(AppIconFetcher.IconKeyer)
@@ -54,7 +61,7 @@ class LauncherApp : Application(), SingletonImageLoader.Factory {
 /** Builds each part of the app once. */
 class AppContainer(context: Context) {
     private val app = context.applicationContext
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, e -> Troubles.note(app, e) })
 
     val http: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(15, TimeUnit.SECONDS)

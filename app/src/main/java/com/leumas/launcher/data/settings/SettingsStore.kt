@@ -63,7 +63,14 @@ data class LauncherSettings(
     val hero: Set<HeroSource> = HeroSource.entries.toSet(),
     /** Seconds each thing stays in the hero; 0 keeps it still. */
     val heroSeconds: Int = 8,
-)
+) {
+    /** Nothing twice: two quick taps can add the same thing again, and a list can't draw two of one thing. */
+    fun tidy() = copy(
+        rows = rows.distinctBy { it.id }.map { r -> r.copy(apps = r.apps.distinct(), widgets = r.widgets.distinctBy { it.id }, groups = r.groups.distinct(), order = r.order.distinct()) },
+        folders = folders.distinctBy { it.id }.map { f -> f.copy(apps = f.apps.distinct(), lists = f.lists.distinctBy { it.url }) },
+        dock = dock.distinctBy { it.id }, teams = teams.distinctBy { it.key }, follows = follows.distinctBy { it.id },
+    )
+}
 
 /** What the last backup held, to show in Settings. */
 @Serializable data class NuvioCopy(val savedAt: Long = 0, val profile: Int = 1, val groups: Int = 0, val names: Int = 0, val missing: Int = 0)
@@ -148,12 +155,12 @@ class SettingsStore(private val context: Context) {
             folders = list(p[K.folders]),
             hero = p[K.hero]?.mapNotNull { name -> HeroSource.entries.firstOrNull { it.name == name } }?.toSet() ?: d.hero,
             heroSeconds = p[K.heroSeconds] ?: d.heroSeconds,
-        )
+        ).tidy()
     }
 
     suspend fun update(change: (LauncherSettings) -> LauncherSettings) {
         context.store.edit { p ->
-            val s = change(read(p))
+            val s = change(read(p)).tidy()
             p[K.sgdb] = s.steamGridDbKey.trim()
             p[K.gKey] = s.googleKey.trim()
             p[K.gCx] = s.googleCx.trim()

@@ -11,6 +11,9 @@ enum class CardShape(val label: String, val width: Int, val height: Int) {
 /** Medium is the size of Nuvio's own cards: about two and a half rows of posters on the cover screen. */
 enum class RowSize(val label: String, val scale: Float) { SMALL("Small", 0.82f), MEDIUM("Medium", 1f), LARGE("Large", 1.25f) }
 
+/** When a card's name is written under it. */
+enum class CardNames(val label: String) { ALWAYS("Always"), NEEDED("Only without a poster"), NEVER("Never") }
+
 /** What a carousel holds. All but the last three are on the home screen from the start, in this order. */
 enum class RowKind(val label: String, val shape: CardShape, val category: Category? = null) {
     FAVOURITES("Favourites", CardShape.POSTER),
@@ -36,6 +39,8 @@ enum class RowKind(val label: String, val shape: CardShape, val category: Catego
     val custom get() = this == APPS || this == WIDGETS || this == CHANNELS
     /** Holds apps, and so can hold folders. */
     val isApps get() = category != null || this == FAVOURITES || this == APPS
+    /** Its square and poster cards have names under them. */
+    val hasNames get() = isApps || this in setOf(NEW_RELEASES, TOP_SHOWS, TOP_FILMS, VIDEOS, MUSIC)
 }
 
 /** A widget on the home screen: Android's number for it, and its size in dp. */
@@ -48,6 +53,9 @@ data class HomeRow(
     val shape: CardShape = kind.shape, val size: RowSize = RowSize.MEDIUM,
     val apps: List<String> = emptyList(), val widgets: List<WidgetSpot> = emptyList(),
     val groups: List<String> = emptyList(),
+    /** Its cards in an order set by hand, by key. Blank follows the row's own order; anything new goes last. */
+    val order: List<String> = emptyList(),
+    val names: CardNames = CardNames.ALWAYS,
 ) {
     val title get() = name.ifBlank { groups.singleOrNull() ?: kind.label }
 
@@ -71,6 +79,16 @@ fun List<HomeRow>.move(id: String, by: Int): List<HomeRow> {
     return toMutableList().apply { add(at + by, removeAt(at)) }
 }
 
+fun <T> List<T>.shifted(from: Int, to: Int): List<T> =
+    if (from !in indices || to !in indices) this else toMutableList().apply { add(to, removeAt(from)) }
+
+/** In the order set by hand, then the rest as they were. */
+fun <T> List<T>.arranged(order: List<String>, key: (T) -> String): List<T> {
+    if (order.isEmpty()) return this
+    val place = order.withIndex().associate { it.value to it.index }
+    return sortedBy { place[key(it)] ?: Int.MAX_VALUE }
+}
+
 /** A card that opens into more: apps, and lists of films and series. */
 @Serializable
 data class Folder(
@@ -78,6 +96,13 @@ data class Folder(
     /** The carousel it's in. */
     val row: String,
     val apps: List<String> = emptyList(), val lists: List<CatalogueLink> = emptyList(),
-    /** The app whose artwork is on the card; blank for a collage of what's inside. */
+    /** What's on the card: blank for a collage of icons, [BINDER], the app whose artwork it wears, or the path of a picture. */
     val cover: String = "",
-)
+) {
+    val picture get() = cover.takeIf { it.startsWith("/") }
+
+    companion object {
+        /** The apps' own cards, overlapping. No app can have this name: theirs always have a dot. */
+        const val BINDER = "binder"
+    }
+}

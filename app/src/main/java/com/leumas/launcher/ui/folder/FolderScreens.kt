@@ -1,5 +1,26 @@
 package com.leumas.launcher.ui.folder
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Language
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.DpSize
+import coil3.compose.AsyncImage
+import com.leumas.launcher.data.settings.CardShape
+import com.leumas.launcher.data.settings.arranged
+import com.leumas.launcher.icons.AppIcon
+import com.leumas.launcher.ui.art.WebPictures
+import com.leumas.launcher.ui.art.WebUse
+import com.leumas.launcher.ui.components.BinderCard
+import com.leumas.launcher.ui.components.FolderCard
+import com.leumas.launcher.ui.components.OrderList
+import com.leumas.launcher.ui.components.binder
+import com.leumas.launcher.ui.components.folderWidth
+import com.leumas.launcher.ui.settings.OrderName
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
@@ -94,25 +115,53 @@ fun FolderScreen(id: String, state: HomeState, posture: Posture, vm: LauncherVie
 fun FolderEditScreen(id: String, state: HomeState, posture: Posture, vm: LauncherViewModel) = OverlayScaffold {
     val folder = state.settings.folders.firstOrNull { it.id == id } ?: return@OverlayScaffold
     fun change(to: (Folder) -> Folder) = vm.editFolder(id, to)
+    // Asked for here, not in the list, so the answer isn't lost if the list scrolls.
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> uri?.let { vm.folderPicture(id, it) } }
+    var web by remember { mutableStateOf(false) }
+    val wide = state.settings.rows.firstOrNull { it.id == folder.row }?.shape == CardShape.WIDE
+    val name = folder.name.ifBlank { "Folder" }
+    if (web) WebPictures(
+        "${folder.name} ${if (wide) "wallpaper" else "poster"}", "Use it for $name on its card", listOf(WebUse("Use it", true) { vm.folderPicture(id, it); web = false }),
+        { web = false },
+    ) { web = false; vm.webClosed() }
     val side = if (posture.unfolded) 28.dp else 16.dp
     Column(Modifier.fillMaxSize().padding(top = 10.dp), Arrangement.spacedBy(12.dp)) {
         OverlayBar(folder.name.ifBlank { "Folder" }, vm::back, Modifier.padding(horizontal = side))
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(side, 0.dp, side, 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item {
-                Section("Folder", "Its card sits at the front of the row you choose.") {
+                Section("Folder", "Its card starts at the front of the row you choose.") {
                     var name by remember(id) { mutableStateOf(folder.name) }
                     GlassField(name, { name = it; change { f -> f.copy(name = it.trim()) } }, "Name")
                     Pills { state.settings.rows.filter { it.kind.isApps }.forEach { row -> Pill(row.title, selected = folder.row == row.id) { change { it.copy(row = row.id) } } } }
-                    if (folder.apps.isNotEmpty()) {
-                        Text("Picture on the card", style = MaterialTheme.typography.titleSmall)
-                        Pills {
-                            Pill("Collage", selected = folder.cover.isBlank()) { change { it.copy(cover = "") } }
-                            state.apps.filter { it.packageName in folder.apps }.forEach { app ->
-                                Pill(app.title, selected = folder.cover == app.packageName) { change { it.copy(cover = app.packageName) } }
-                            }
-                        }
-                    }
                     Pill("Delete folder", icon = Icons.Rounded.Delete) { vm.deleteFolder(id) }
+                }
+            }
+            item {
+                Section("Card", "How the folder looks on the home screen.") {
+                    val inside = folder.apps.mapNotNull { pkg -> state.apps.firstOrNull { it.packageName == pkg } }
+                    val card = HomeItem.Folder(folder, inside)
+                    val size = if (wide) DpSize(206.dp, 116.dp) else DpSize(126.dp, 186.dp)
+                    if (card.binder) BinderCard(card, wide, size, {}, {}, Modifier.size(folderWidth(card, size.width), size.height))
+                    else FolderCard(card, {}, {}, Modifier.size(size), wide = wide, named = wide)
+                    Pills {
+                        Pill("Icons", selected = folder.cover.isBlank()) { change { it.copy(cover = "") } }
+                        Pill("Binder", selected = folder.cover == Folder.BINDER, enabled = inside.size > 1) { change { it.copy(cover = Folder.BINDER) } }
+                        Pill("Search the web", icon = Icons.Rounded.Language) { web = true }
+                        Pill("From phone", icon = Icons.Rounded.Image) { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
+                    }
+                    if (inside.isNotEmpty()) {
+                        Text("Or one app's picture", style = MaterialTheme.typography.titleSmall)
+                        Pills { inside.forEach { app -> Pill(app.title, selected = folder.cover == app.packageName) { change { it.copy(cover = app.packageName) } } } }
+                    }
+                }
+            }
+            if (folder.apps.size > 1) item {
+                Section("Order", "Drag the handles, or use the arrows. The first is at the front.") {
+                    val inside = folder.apps.mapNotNull { pkg -> state.apps.firstOrNull { it.packageName == pkg } }
+                    OrderList(inside, { it.packageName }, { it.title }, { keys -> change { f -> f.copy(apps = f.apps.arranged(keys) { it }) } }) { app ->
+                        AsyncImage(AppIcon(app.packageName), null, Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)))
+                        OrderName(app.title)
+                    }
                 }
             }
             item {

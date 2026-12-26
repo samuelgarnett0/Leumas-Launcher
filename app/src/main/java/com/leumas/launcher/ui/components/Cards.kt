@@ -19,8 +19,10 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -50,6 +52,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.leumas.launcher.data.live.GameState
@@ -211,16 +214,60 @@ fun VideoCard(item: HomeItem.Video, selected: Boolean, onClick: () -> Unit, modi
         Picture(item.video.art)
     }
 
-/** A folder: the artwork of one app inside, or a collage of the first four, on a stacked edge. */
+/** Whether this folder is drawn as overlapping cards, which takes at least two. */
+val HomeItem.Folder.binder get() = folder.cover == com.leumas.launcher.data.settings.Folder.BINDER && apps.size > 1
+
+/** How far each card behind the first pokes out: a centimetre, or less to fit up to five in a carousel. */
+private const val CM = 63f
+private const val BINDER_MOST = 5
+private fun edge(cards: Int, width: Dp): Dp = minOf(CM * 2 / (cards - 1), CM).dp * (width / 126.dp).coerceIn(0.6f, 1f)
+
+/** A binder is a card wide, plus the edges behind it. */
+fun folderWidth(item: HomeItem.Folder, width: Dp): Dp = if (!item.binder) width else minOf(item.apps.size, BINDER_MOST).let { width + edge(it, width) * (it - 1) }
+
+/** The folder's apps as they look on their own, side by side with each tucked behind the one before. */
 @Composable
-fun FolderCard(item: HomeItem.Folder, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier, named: Boolean = false) {
+fun BinderCard(item: HomeItem.Folder, wide: Boolean, card: DpSize, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier) {
+    val haptics = LocalHapticFeedback.current
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val scale by animateFloatAsState(if (pressed) 0.975f else 1f, label = "binder")
+    val shown = item.apps.take(BINDER_MOST)
+    val edge = edge(shown.size, card.width)
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        modifier.graphicsLayer { scaleX = scale; scaleY = scale }.combinedClickable(
+            interactionSource = interaction, indication = null, onClick = onClick, onLongClickLabel = "Change this folder",
+            onLongClick = { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onLongClick() },
+        ).semantics(mergeDescendants = true) { contentDescription = "${item.title}, folder" },
+    ) {
+        // The furthest back is drawn first.
+        shown.withIndex().reversed().forEach { (i, app) ->
+            Box(Modifier.offset(x = edge * i).size(card).shadow(10.dp, shape, ambientColor = Color.Black, spotColor = Color.Black).clip(shape).background(Ink)) {
+                if (wide) BannerArt(app, Modifier.matchParentSize()) else PosterArt(app, Modifier.matchParentSize(), caption = false)
+                // Its edge falls into the shadow of the card in front.
+                if (i > 0) Box(Modifier.align(Alignment.CenterEnd).fillMaxHeight().width(edge).background(Brush.horizontalGradient(0f to Color.Black.copy(alpha = 0.6f), 0.45f to Color.Transparent)))
+                Box(Modifier.matchParentSize().border(0.8.dp, Brush.linearGradient(listOf(Color.White.copy(alpha = 0.38f), Color.White.copy(alpha = 0.12f))), shape))
+            }
+        }
+    }
+}
+
+/** A folder: its own picture, the artwork of one app inside, or a collage of the first four. */
+@Composable
+fun FolderCard(item: HomeItem.Folder, onClick: () -> Unit, onLongClick: () -> Unit, modifier: Modifier = Modifier, wide: Boolean = false, named: Boolean = false) {
     val cover = item.apps.firstOrNull { it.packageName == item.folder.cover }
+    val picture = item.folder.picture
     LiftCard("${item.title}, folder", false, Periwinkle, onClick, modifier, 12.dp, onLongClick) {
-        if (cover != null) {
-            if (named || cover.grid == null) BannerArt(cover, Modifier.matchParentSize()) else PosterArt(cover, Modifier.matchParentSize(), caption = false)
+        if (picture != null) {
+            Box(Modifier.matchParentSize().mesh(channelColor(item.title)))
+            AsyncImage(artModel(picture), null, Modifier.matchParentSize(), contentScale = ContentScale.Crop)
+            if (named) Box(Modifier.matchParentSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.8f))))
+        } else if (cover != null) {
+            if (wide || cover.grid == null) BannerArt(cover, Modifier.matchParentSize()) else PosterArt(cover, Modifier.matchParentSize(), caption = false)
         } else Box(Modifier.matchParentSize().mesh(channelColor(item.title)), Alignment.Center) {
             Column(Modifier.padding(bottom = if (named) 16.dp else 0.dp), Arrangement.spacedBy(8.dp)) {
-                item.apps.take(4).chunked(if (named) 4 else 2).forEach { line ->
+                item.apps.take(4).chunked(if (wide) 4 else 2).forEach { line ->
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         line.forEach { app -> AsyncImage(com.leumas.launcher.icons.AppIcon(app.packageName), null, Modifier.size(38.dp).clip(RoundedCornerShape(10.dp))) }
                     }

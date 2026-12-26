@@ -58,6 +58,10 @@ import com.leumas.launcher.ui.theme.LeumasTheme
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.imageDecoderEnabled
+import com.leumas.launcher.data.settings.CardNames
+import com.leumas.launcher.data.settings.Folder
+import com.leumas.launcher.data.settings.HomeRow
+import com.leumas.launcher.data.settings.RowKind
 import com.leumas.launcher.icons.AppIconFetcher
 import kotlinx.coroutines.flow.emptyFlow
 import org.junit.Assert.assertEquals
@@ -220,6 +224,28 @@ class ScreensTest {
         compose.onAllNodes(hasContentDescription("BRAND")).assertCountEquals(0)
         assertTrue(compose.onAllNodes(hasContentDescription("Star Harbour")).fetchSemanticsNodes().isNotEmpty())
     }
+
+    private fun binder(name: String, unfolded: Boolean) {
+        val home = Samples.home(Samples.apps(sorted = true, art = { if (it == 4) null else art(it * 2) }))
+        val inside = home.apps.map { it.packageName }
+        val folders = listOf(
+            Folder("f1", "Streaming", "MEDIA", apps = inside.take(5), cover = Folder.BINDER), Folder("f2", "Money", "DAILY", apps = inside.slice(1..3), cover = Folder.BINDER),
+            Folder("f3", "My picture", "DAILY", apps = inside.slice(4..4), cover = art(2)!!), Folder("f4", "Icons", "DAILY", apps = inside.take(4)),
+        )
+        val state = home.copy(settings = home.settings.copy(folders = folders, rows = listOf(HomeRow(RowKind.MEDIA), HomeRow(RowKind.DAILY), HomeRow(RowKind.NEW_RELEASES, names = CardNames.NEEDED), HomeRow(RowKind.TOOLS, names = CardNames.NEVER))))
+        show(state) { HomeScreen(state, Posture(unfolded), actions, emptyFlow(), true) }
+        compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(1)
+        shoot("binder-$name")
+        compose.onNodeWithContentDescription("Money, folder").performClick()
+        assertEquals("Money", opened.single().title)
+        compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(3)
+        // Hidden names are still read out by the card itself.
+        compose.onNodeWithContentDescription("Calculator").assertExists()
+        shoot("binder-$name-names")
+    }
+
+    @Test @Config(qualifiers = INNER) fun `binder folders, unfolded`() = binder("unfolded", true)
+    @Test @Config(qualifiers = COVER) fun `binder folders, folded`() = binder("folded", false)
 
     private fun plainHero(name: String, unfolded: Boolean) {
         val file = File.createTempFile("plain", ".png").also { f -> f.outputStream().use { ArtMaker.plain(0xFFD97757.toInt(), ArtMaker.Plain.FLAT).compress(Bitmap.CompressFormat.PNG, 100, it) } }

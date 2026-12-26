@@ -159,7 +159,7 @@ private fun LazyListScope.results(
     }
     if (on(SearchSource.GOOGLE)) shelf("google", "Google", { go.searchGoogle(words) }, side) {
         item(key = "words") { Pill(words, icon = SearchIcon, selected = true) { go.searchGoogle(words) } }
-        items(found.google, key = { "s:$it" }) { s -> Pill(s) { go.searchGoogle(s) } }
+        items(found.google.distinct(), key = { "s:$it" }) { s -> Pill(s) { go.searchGoogle(s) } }
     }
     if (on(SearchSource.STORE)) {
         val mine = state.apps.map { TitleMatch.normalise(TitleMatch.shortName(it.app.label)) }.toSet()
@@ -172,8 +172,8 @@ private fun LazyListScope.results(
     if (on(SearchSource.NUVIO) && state.nuvioPackage != null) {
         val watching = state.watching.filter { matches(it.title) }
         if (watching.isNotEmpty() || found.titles.isNotEmpty()) shelf("nuvio", "Nuvio", null, side) {
-            items(watching, key = { it.key }) { w -> WatchingCard(w, false, { actions.open(w) }, Modifier.size(200.dp, 141.dp)) }
-            items(found.titles.map(HomeItem::Release), key = { it.key }) { t ->
+            items(watching.distinctBy { it.key }, key = { it.key }) { w -> WatchingCard(w, false, { actions.open(w) }, Modifier.size(200.dp, 141.dp)) }
+            items(found.titles.map(HomeItem::Release).distinctBy { it.key }, key = { it.key }) { t ->
                 Named(t.title, listOfNotNull(if (t.info.type == "series") "Series" else "Film", t.info.years).joinToString("  "), 94.dp) { ReleaseCard(t, null, null, false, { actions.open(t) }, it.aspectRatio(2f / 3f)) }
             }
         }
@@ -185,20 +185,20 @@ private fun LazyListScope.results(
             .distinctBy { it.channel.link }.take(20)
         val games = state.games.filter { matches(it.title) || matches(it.game.league.name) }
         if (channels.isNotEmpty() || games.isNotEmpty()) shelf("tv", "Live TV and matches", { actions.show(Overlay.LiveTv) }, side) {
-            items(games, key = { it.key }) { g -> GameCard(g, state.settings.hideScores, false, { actions.open(g) }, Modifier.size(200.dp, 113.dp)) }
+            items(games.distinctBy { it.key }, key = { it.key }) { g -> GameCard(g, state.settings.hideScores, false, { actions.open(g) }, Modifier.size(200.dp, 113.dp)) }
             items(channels, key = { "ch:" + it.channel.link }) { ch -> ChannelCard(ch, state.now, false, { actions.open(ch) }, Modifier.size(200.dp, 113.dp)) }
         }
     }
     if (on(SearchSource.MEETUBE) && state.meeTubePackage != null) {
         shelf("meetube", "MeeTube", { go.searchMeeTube(words) }, side) {
             item(key = "words") { Pill(words, icon = SearchIcon, selected = true) { go.searchMeeTube(words) } }
-            items(found.videoWords, key = { "s:$it" }) { s -> Pill(s) { go.searchMeeTube(s) } }
+            items(found.videoWords.distinct(), key = { "s:$it" }) { s -> Pill(s) { go.searchMeeTube(s) } }
         }
         val videos = state.videos.filter { matches(it.title) || matches(it.video.subtitle) }
         val songs = found.songs.map { HomeItem.Video(it, music = true) }.filter { s -> videos.none { it.key == s.key } }
         if (videos.isNotEmpty() || songs.isNotEmpty()) item(key = "songs") {
             LazyRow(contentPadding = PaddingValues(horizontal = side), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                items(videos + songs, key = { it.key }) { v -> Named(v.title, v.video.subtitle, 112.dp) { CoverCard(v, false, { actions.open(v) }, it.aspectRatio(1f)) } }
+                items((videos + songs).distinctBy { it.key }, key = { it.key }) { v -> Named(v.title, v.video.subtitle, 112.dp) { CoverCard(v, false, { actions.open(v) }, it.aspectRatio(1f)) } }
             }
         }
     }

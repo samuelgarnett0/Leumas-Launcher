@@ -41,6 +41,11 @@ import com.leumas.launcher.data.settings.RowKind
 import com.leumas.launcher.data.settings.RowSize
 import com.leumas.launcher.ui.LauncherViewModel
 import com.leumas.launcher.ui.Overlay
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.unit.dp
+import com.leumas.launcher.data.settings.CardNames
+import com.leumas.launcher.data.settings.Folder
 import coil3.imageDecoderEnabled
 import coil3.request.allowHardware
 import coil3.request.crossfade
@@ -235,6 +240,49 @@ class WholeAppTest {
         until { vm.state.value.settings.folders.isEmpty() }
         assertEquals(Overlay.None, vm.overlay.value)
     }
+
+    private fun arranging(tag: String) {
+        fun order() = vm.state.value.settings.rows.first { it.id == "FAVOURITES" }.order
+        vm.state.value.apps.forEach { vm.favourite(it, true) }
+        until { vm.state.value.favourites.size == 3 }
+        val names = vm.state.value.favourites.map { it.key }
+        vm.show(Overlay.Row("FAVOURITES")); compose.waitForIdle()
+        val page = compose.onAllNodes(hasScrollToNodeAction()).onLast()
+        page.performScrollToNode(hasText("Order"))
+        compose.onNodeWithTag("drag:" + names[2]).performScrollTo(); settle(); shoot("order-$tag")
+        // The first, dragged below the last.
+        compose.onNodeWithTag("drag:" + names[0]).performTouchInput { down(center); repeat(12) { moveBy(androidx.compose.ui.geometry.Offset(0f, 12.dp.toPx())) }; up() }
+        until { order() == listOf(names[1], names[2], names[0]) }
+        compose.onNodeWithContentDescription("Move ${vm.state.value.favourites[0].title} up").performScrollTo().performClick()
+        until { order() == listOf(names[1], names[0], names[2]) }
+        val up = compose.onNodeWithContentDescription("Move ${vm.state.value.favourites[2].title} up")
+        up.performClick(); up.performClick() // two quick taps are two places
+        until { order() == listOf(names[2], names[1], names[0]) }
+
+        vm.addFolder("FAVOURITES", vm.state.value.apps[0]); until { vm.overlay.value is Overlay.FolderEdit }
+        val id = (vm.overlay.value as Overlay.FolderEdit).id
+        vm.putInFolder(id, vm.state.value.apps[1], true)
+        until { vm.state.value.settings.folders.single().apps.size == 2 }
+        compose.waitForIdle(); compose.onNodeWithText("Binder").performScrollTo().performClick()
+        until { vm.state.value.settings.folders.single().cover == Folder.BINDER }
+        settle(); shoot("folder-card-$tag")
+        compose.onNodeWithText("Search the web").performScrollTo().performClick(); compose.waitForIdle()
+        compose.onNodeWithText("Google Images").assertExists()
+        vm.folderPicture(id, "data:image/svg+xml,%3Csvg viewBox='0 0 6 9'%3E%3Cpath fill='%23d97757' d='M0 0h6v9H0z'/%3E%3C/svg%3E")
+        until { vm.state.value.settings.folders.single().picture?.let { File(it).exists() } == true }
+        compose.onNodeWithContentDescription("Close web search").performClick(); settle(); shoot("folder-picture-$tag")
+        vm.folderPicture(id, "data:text/plain,no") // not a picture: what was there stays
+        settle(); org.junit.Assert.assertTrue(File(vm.state.value.settings.folders.single().picture!!).exists())
+        vm.deleteFolder(id); vm.arrange("FAVOURITES", emptyList())
+        until { vm.state.value.settings.folders.isEmpty() && order().isEmpty() }
+        vm.show(Overlay.Settings); compose.waitForIdle()
+        compose.onAllNodes(hasScrollToNodeAction()).onLast().performScrollToNode(hasText("Names under the cards")); settle(); shoot("settings-rows-$tag")
+        compose.onNodeWithText("Never").performScrollTo().performClick()
+        until { vm.state.value.settings.rows.all { it.names == CardNames.NEVER } }
+    }
+
+    @Test @Config(qualifiers = "w932dp-h704dp-land-420dpi") fun `cards and folders are arranged, unfolded`() = arranging("unfolded")
+    @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `cards and folders are arranged, folded`() = arranging("folded")
 
     @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `a TV account can be typed in`() {
         vm.show(Overlay.Settings); compose.waitForIdle()

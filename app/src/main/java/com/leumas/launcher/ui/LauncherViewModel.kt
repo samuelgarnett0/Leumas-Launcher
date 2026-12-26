@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import com.leumas.launcher.LauncherApp
 import com.leumas.launcher.data.apps.InstalledApp
 import com.leumas.launcher.data.art.ArtCandidate
+import com.leumas.launcher.data.art.ArtMaker
 import com.leumas.launcher.data.art.CoverArtRepository
 import com.leumas.launcher.data.art.PlayStore
 import com.leumas.launcher.data.db.AppEntity
@@ -42,6 +43,11 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.plus
+import kotlinx.coroutines.supervisorScope
+import com.leumas.launcher.data.Troubles
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -83,6 +89,11 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private val _picker = MutableStateFlow<PickerState?>(null)
     val picker = _picker.asStateFlow()
     private val messageQueue = Channel<String>(Channel.BUFFERED)
+    /** What the person asked for. If one thing fails they're told, and the home screen carries on. */
+    private val work = viewModelScope + CoroutineExceptionHandler { _, e ->
+        Troubles.note(getApplication(), e)
+        messageQueue.trySend("That didn't work. The reason is in Settings, under Problems")
+    }
     val messages = messageQueue.receiveAsFlow()
     private val homePresses = Channel<Unit>(Channel.CONFLATED)
     /** The home button, pressed while already home. */
@@ -207,7 +218,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         partners.map { it.second }.distinctUntilChanged().onEach { c.nuvio.match(it) }.launchIn(viewModelScope)
         // A group just put on the home screen has no listings yet.
         tvGroupsShown.drop(1).debounce(2_000).filter { it.isNotEmpty() }.onEach { c.liveTv.refreshGuide() }.launchIn(viewModelScope)
-        viewModelScope.launch { c.art.welcomeNewSources() }
+        work.launch { c.art.welcomeNewSources() }
         installed.debounce(400).onEach { c.art.resolveMissing(it) }.launchIn(viewModelScope)
     }
 
@@ -216,10 +227,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun editRow(id: String, change: (HomeRow) -> HomeRow) = saveSettings { it.copy(rows = it.rows.edit(id, change)) }
     fun moveRow(id: String, by: Int) = saveSettings { it.copy(rows = it.rows.move(id, by)) }
 
+    /** Fixes a row's cards in this order. */
+    fun arrange(id: String, keys: List<String>) = editRow(id) { it.copy(order = keys) }
+
     /** Adds a row at the top and opens it to be filled. */
     fun addRow(kind: RowKind) {
         val row = HomeRow(kind, id = java.util.UUID.randomUUID().toString())
-        viewModelScope.launch {
+        work.launch {
             c.settings.update { it.copy(rows = listOf(row) + it.rows) }
             state.first { s -> s.settings.rows.any { it.id == row.id } }
             _overlay.value = Overlay.Row(row.id, fromSettings = true)
@@ -240,7 +254,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun addFolder(rowId: String, first: HomeItem.App? = null) {
         val folder = Folder(java.util.UUID.randomUUID().toString(), "New folder", rowId)
-        viewModelScope.launch {
+        work.launch {
             c.settings.update { it.copy(folders = it.folders + folder) }
             if (first != null) putInFolder(folder.id, first, true)
             state.first { s -> s.settings.folders.any { it.id == folder.id } }
@@ -257,6 +271,28 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val without = f.copy(apps = f.apps - app.packageName, cover = if (f.cover == app.packageName && !(inside && f.id == id)) "" else f.cover)
             if (inside && f.id == id) without.copy(apps = f.apps - app.packageName + app.packageName) else if (inside || f.id == id) without else f
         })
+    }
+
+    /** Your own picture on a folder's card, from the web or the phone. */
+    fun folderPicture(id: String, link: String) = folderPicture(id) { c.art.fetch(link) }
+    fun folderPicture(id: String, uri: Uri) = folderPicture(id) { read(uri) }
+
+    private fun folderPicture(id: String, bytes: suspend () -> ByteArray?) {
+        work.launch {
+            val folder = java.io.File(getApplication<Application>().filesDir, "folders")
+            val path = bytes()?.let { withContext(Dispatchers.IO) { keepPicture(it, folder, 900) } } ?: return@launch say("That picture couldn't be read")
+            c.settings.update { s -> s.copy(folders = s.folders.map { if (it.id == id) it.copy(cover = path) else it }) }
+            tidyPictures(folder, c.settings.current().folders.mapNotNull { it.picture })
+        }
+    }
+
+    private suspend fun read(uri: Uri): ByteArray? = withContext(Dispatchers.IO) {
+        runCatching { getApplication<Application>().contentResolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+    }
+
+    /** Clears pictures nothing uses any more. One just saved may not be in use quite yet. */
+    private suspend fun tidyPictures(folder: java.io.File, used: List<String>) = withContext(Dispatchers.IO) {
+        folder.listFiles()?.filter { it.path !in used && System.currentTimeMillis() - it.lastModified() > 60_000 }?.forEach { it.delete() }
     }
 
     fun deleteFolder(id: String) {
@@ -304,7 +340,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** While the home screen is showing: the clock ticks, scores and channels stay fresh. */
     fun onShown() {
         foreground?.cancel()
-        foreground = viewModelScope.launch {
+        foreground = work.launch { supervisorScope {
             launch { c.liveTv.refresh() }
             launch {
                 c.apps.refresh()
@@ -337,7 +373,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 }
                 if (soon || minutes % 15 == 0) launch { c.settings.current().let { c.sports.refresh(it.leagues, it.teams) } }
             }
-        }
+        } }
     }
 
     private suspend fun refreshReleases(wanted: Boolean) =
@@ -395,7 +431,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 if (c.apps.launch(item.packageName)) _overlay.value = Overlay.None else say("${item.title} can't be opened")
             }
             is HomeItem.Channel -> {
-                viewModelScope.launch { c.liveTv.watched(item.channel) }
+                work.launch { c.liveTv.watched(item.channel) }
                 nuvio(c.nuvio.channel(item.channel.link))
             }
             is HomeItem.Game -> nuvio(c.nuvio.game(item.game.nuvioId))
@@ -436,24 +472,25 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun closeMenu() { _picker.value = null }
-    fun favourite(app: HomeItem.App, on: Boolean) { viewModelScope.launch { c.apps.setFavourite(app.packageName, on) } }
-    fun rename(app: HomeItem.App, name: String) { viewModelScope.launch { c.apps.rename(app.packageName, name) } }
+    fun favourite(app: HomeItem.App, on: Boolean) { work.launch { c.apps.setFavourite(app.packageName, on) } }
+    fun rename(app: HomeItem.App, name: String) { work.launch { c.apps.rename(app.packageName, name) } }
     fun appInfo(app: HomeItem.App) = c.apps.openAppInfo(app.packageName)
     fun uninstall(app: HomeItem.App) = c.apps.requestUninstall(app.packageName)
-    fun setCategory(app: HomeItem.App, category: Category) { viewModelScope.launch { c.apps.setCategory(app.packageName, category) } }
-    fun bin(app: HomeItem.App, bin: Boolean) { viewModelScope.launch { c.apps.keepOrBin(app.packageName, bin) } }
+    fun setCategory(app: HomeItem.App, category: Category) { work.launch { c.apps.setCategory(app.packageName, category) } }
+    fun bin(app: HomeItem.App, bin: Boolean) { work.launch { c.apps.keepOrBin(app.packageName, bin) } }
 
     // ---- sorter
 
     fun keepOrBin(app: HomeItem.App, bin: Boolean) = bin(app, bin)
-    fun undoSort(before: AppEntity) { viewModelScope.launch { c.apps.restore(before) } }
-    fun sortAgain() { viewModelScope.launch { c.apps.resetSort() } }
+    fun undoSort(before: AppEntity) { work.launch { c.apps.restore(before) } }
+    fun sortAgain() { work.launch { c.apps.resetSort() } }
 
     // ---- art picker
 
     private var artSearch: Job? = null
     fun pickerSlot(slot: ArtSlot) = _picker.update { it?.copy(slot = slot, source = null) }
     fun pickerSource(source: String?) = _picker.update { it?.copy(source = source) }
+    fun webClosed() = say("That page used too much memory and was closed. Try another")
     fun webArt(open: Boolean) = _picker.update { it?.copy(web = open) }
     /** A picture held in the web search. */
     fun pinFromWeb(url: String, slot: ArtSlot) { _picker.update { it?.copy(slot = slot, web = false) }; pinUrl(url) }
@@ -463,7 +500,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         val p = _picker.value ?: return
         artSearch?.cancel()
         _picker.update { it?.copy(loading = true, offline = false, results = emptyList(), source = null) }
-        artSearch = viewModelScope.launch {
+        artSearch = work.launch {
             val found = try {
                 c.art.browse(p.query.ifBlank { p.app.title }, p.app.packageName, p.app.category == Category.GAMING) { part ->
                     _picker.update { if (it?.app?.packageName == p.app.packageName) it.copy(results = part) else it }
@@ -482,9 +519,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     private fun savePin(id: String, save: suspend (String) -> Boolean) {
         val p = _picker.value ?: return
         _picker.update { it?.copy(saving = id) }
-        viewModelScope.launch {
+        work.launch {
             val slot = _picker.value?.slot
-            val ok = save(p.app.packageName)
+            val ok = try { save(p.app.packageName) } catch (e: IOException) { false } catch (e: RuntimeException) { if (e is CancellationException) throw e; false } catch (e: OutOfMemoryError) { false }
             // A new banner starts afresh, with or without the logo in the picture.
             if (ok && slot == ArtSlot.HERO) c.settings.update { it.copy(bannerLogos = it.bannerLogos - p.app.packageName) }
             _picker.update { it?.copy(saving = null) }
@@ -496,7 +533,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     fun resetArt() {
         val p = _picker.value ?: return
-        viewModelScope.launch {
+        work.launch {
             c.art.reset(p.app.packageName)
             say("Finding new artwork for ${p.app.title}")
         }
@@ -517,17 +554,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     /** Changes which of Nuvio's channels come across, and loads them again. */
-    fun changeTv(change: (LauncherSettings) -> LauncherSettings) { viewModelScope.launch { c.settings.update(change); c.liveTv.refresh() } }
+    fun changeTv(change: (LauncherSettings) -> LauncherSettings) { work.launch { c.settings.update(change); c.liveTv.refresh() } }
     fun openChannel(channel: ChannelEntity) = open(HomeItem.Channel(channel, null, null))
-    fun toggleFavourite(channel: ChannelEntity) { viewModelScope.launch { c.liveTv.toggleFavourite(channel) } }
-    fun refreshLive() { viewModelScope.launch { c.liveTv.refresh(force = true) } }
-    fun removeSource(id: String) { viewModelScope.launch { c.liveTv.removeSource(id) } }
+    fun toggleFavourite(channel: ChannelEntity) { work.launch { c.liveTv.toggleFavourite(channel) } }
+    fun refreshLive() { work.launch { c.liveTv.refresh(force = true) } }
+    fun removeSource(id: String) { work.launch { c.liveTv.removeSource(id) } }
     /** Adds a playlist or an account, says how it went, and tells the form whether it can close. */
     fun addPlaylist(url: String, guide: String, done: (Boolean) -> Unit) = addSource(done) { c.liveTv.addPlaylist(url, guide) }
     fun signIn(server: String, user: String, password: String, done: (Boolean) -> Unit) = addSource(done) { c.liveTv.signIn(server, user, password) }
 
     private fun addSource(done: (Boolean) -> Unit, add: suspend () -> String?) {
-        viewModelScope.launch {
+        work.launch {
             val problem = add()
             say(problem ?: "Channels added")
             done(problem == null)
@@ -539,7 +576,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             getApplication<Application>().contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         say("Reading the backup…")
-        viewModelScope.launch { say(c.liveTv.importBackup(uri)) }
+        work.launch { say(c.liveTv.importBackup(uri)) }
     }
 
     // ---- the bottom bar
@@ -549,20 +586,23 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     /** A picture from the phone as a button's icon, kept here small. */
     fun dockPicture(id: String, uri: Uri) {
-        viewModelScope.launch {
-            val path = withContext(Dispatchers.IO) { smallPicture(getApplication(), uri, java.io.File(getApplication<Application>().filesDir, "dock")) }
-                ?: return@launch say("That picture couldn't be read")
+        work.launch {
+            val folder = java.io.File(getApplication<Application>().filesDir, "dock")
+            val path = read(uri)?.let { withContext(Dispatchers.IO) { keepPicture(it, folder, 192) } } ?: return@launch say("That picture couldn't be read")
             c.settings.update { s -> s.copy(dock = s.dock.map { if (it.id == id) it.copy(icon = path) else it }) }
-            // Pictures no button wears any more.
-            val used = c.settings.current().dock.map { it.icon }.toSet()
-            withContext(Dispatchers.IO) { java.io.File(path).parentFile?.listFiles()?.filter { it.path !in used }?.forEach { it.delete() } }
+            tidyPictures(folder, c.settings.current().dock.map { it.icon })
         }
     }
 
-    fun saveSettings(change: (LauncherSettings) -> LauncherSettings) { viewModelScope.launch { c.settings.update(change) } }
+    // ---- what went wrong
+
+    suspend fun troubles() = withContext(Dispatchers.IO) { Troubles.gather(getApplication()) }
+    suspend fun clearTroubles() = withContext(Dispatchers.IO) { Troubles.clear(getApplication()) }
+
+    fun saveSettings(change: (LauncherSettings) -> LauncherSettings) { work.launch { c.settings.update(change) } }
 
     fun saveArtKeys(steamGridDb: String, googleKey: String, googleCx: String) {
-        viewModelScope.launch {
+        work.launch {
             val accepted = try {
                 steamGridDb.isBlank() || c.art.testKey(steamGridDb)
             } catch (e: IOException) {
@@ -586,7 +626,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     fun loadTeams(league: String) {
         teamSearch?.cancel()
         _teams.value = null
-        teamSearch = viewModelScope.launch {
+        teamSearch = work.launch {
             val found = c.sports.teams(league)
             _teams.value = found
             if (found.isEmpty()) say("Couldn't load the teams")
@@ -598,7 +638,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun follow(text: String) {
-        viewModelScope.launch {
+        work.launch {
             val channel = try {
                 c.uploads.find(text)
             } catch (e: IOException) {
@@ -617,15 +657,17 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 }
 
-/** Saves a square-ish copy no larger than an icon needs; null when it isn't a picture. */
-private fun smallPicture(context: android.content.Context, uri: Uri, folder: java.io.File): String? = runCatching {
-    val picture = android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+/** Saves a copy whose shorter side is no more than [side]; null when it isn't a picture. */
+internal fun keepPicture(bytes: ByteArray, folder: java.io.File, side: Int): String? = try {
+    val picture = if (ArtMaker.isSvg(bytes)) ArtMaker.read(bytes, side) else android.graphics.ImageDecoder.decodeBitmap(android.graphics.ImageDecoder.createSource(java.nio.ByteBuffer.wrap(bytes))) { decoder, info, _ ->
         decoder.allocator = android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE
-        val scale = 192f / minOf(info.size.width, info.size.height)
+        val scale = side.toFloat() / minOf(info.size.width, info.size.height)
         if (scale < 1f) decoder.setTargetSize((info.size.width * scale).toInt().coerceAtLeast(1), (info.size.height * scale).toInt().coerceAtLeast(1))
     }
-    folder.mkdirs()
-    val file = java.io.File(folder, java.util.UUID.randomUUID().toString() + ".png")
-    file.outputStream().use { picture.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-    file.path
-}.getOrNull()
+    picture?.let {
+        folder.mkdirs()
+        val file = java.io.File(folder, java.util.UUID.randomUUID().toString() + ".webp")
+        file.outputStream().use { out -> it.compress(android.graphics.Bitmap.CompressFormat.WEBP_LOSSY, 92, out) }
+        file.path
+    }
+} catch (_: IOException) { null } catch (_: RuntimeException) { null } catch (_: OutOfMemoryError) { null }

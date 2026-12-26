@@ -84,7 +84,7 @@ fun ArtPickerSheet(picker: PickerState, state: HomeState, posture: Posture, vm: 
     var renaming by remember(picker.app.packageName) { mutableStateOf(false) }
     var filing by remember(picker.app.packageName) { mutableStateOf(false) }
     var name by remember(app.packageName) { mutableStateOf(app.title) }
-    val here = picker.results.filter { it.slot == picker.slot }
+    val here = picker.results.filter { it.slot == picker.slot }.distinctBy { it.url }
     val sources = here.map { it.source }.distinct()
     val results = here.filter { picker.source == null || it.source == picker.source }
     if (picker.web) WebArt(picker, app.title, vm)
