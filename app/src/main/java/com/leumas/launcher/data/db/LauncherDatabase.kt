@@ -75,6 +75,7 @@ interface TvDao {
         deleteOrphans()
     }
 
+    @Query("SELECT * FROM tv_channels WHERE sourceId IN (:sources) ORDER BY position") suspend fun channelsFrom(sources: List<String>): List<ChannelEntity>
     @Query("SELECT COUNT(DISTINCT base) FROM tv_channels") fun observeCount(): Flow<Int>
     @Query("SELECT COUNT(DISTINCT base) FROM tv_channels") suspend fun count(): Int
     @Query("SELECT `key` FROM tv_channels WHERE favourite >= 0 ORDER BY favourite") suspend fun favouriteKeys(): List<String>

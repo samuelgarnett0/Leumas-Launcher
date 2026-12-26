@@ -16,8 +16,8 @@ android {
         applicationId = "com.leumas.launcher"
         minSdk = 31
         targetSdk = 36
-        versionCode = 10
-        versionName = "2.5.0"
+        versionCode = 11
+        versionName = "2.5.1"
     }
 
     buildTypes {

@@ -162,9 +162,13 @@ class LiveTvRepository(
             val recents = (dao.recentKeys() + backup?.recents.orEmpty()).distinct()
             val sources = dao.sources()
             cache.keepOnly(sources.map { it.id })
-            val result = ChannelLayout(backup?.setup ?: TvSetup(), favourites, recents)
-                .arrange(sources.mapNotNull { s -> cache.read(s.id)?.let { s.id to it } }, saved.showHiddenTv)
-            dao.replaceChannels(result.channels)
+            val setup = backup?.setup ?: TvSetup()
+            val lists = sources.mapNotNull { s -> cache.read(s.id)?.let { s.id to it } }
+            val result = ChannelLayout(setup, favourites, recents).arrange(lists, saved.showHiddenTv)
+            // A provider that couldn't be reached, and whose list isn't to hand, keeps the channels it had.
+            val kept = dao.channelsFrom(sources.map { it.id }.filter { id -> id !in setup.hiddenSources && lists.none { it.first == id } })
+                .mapIndexed { i, ch -> ch.copy(position = result.channels.size + i) }
+            dao.replaceChannels(result.channels + kept)
             settings.update { s ->
                 val leagues = LEAGUES.map { it.id }.filter { it in backup?.leagues.orEmpty() }
                 if (backup == null) s.copy(nuvioBackupStamp = stamp, hiddenTvGroups = 0)
