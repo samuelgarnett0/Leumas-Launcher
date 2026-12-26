@@ -234,6 +234,7 @@ private fun ArtSection(state: HomeState, system: SystemHooks, vm: LauncherViewMo
         Pill("Get a key") { system.openLink("https://www.steamgriddb.com/profile/preferences/api") }
         if (!more) Pill("Add Google search") { more = true }
     }
+    Toggle("App logos over posters", "Except posters that already have a title or symbol in them. Hold an app to change just that one.", s.logosOnPosters) { on -> vm.saveSettings { it.copy(logosOnPosters = on) } }
 }
 
 @Composable

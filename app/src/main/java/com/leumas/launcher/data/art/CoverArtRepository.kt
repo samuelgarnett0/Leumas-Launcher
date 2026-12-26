@@ -477,7 +477,7 @@ class CoverArtRepository(
             val color = logos.firstNotNullOfOrNull { it.color } ?: iconAccent(packageName) ?: Color.rgb(88, 96, 180)
             val brand = ArtMaker.Brand(symbol, icon, color)
             val face = ResourcesCompat.getFont(context, R.font.outfit)
-            return easel.withPermit { ArtMaker.Plain.entries.map { drawnOnce(ArtMaker.plain(color, it), PLAIN, ArtSlot.HERO) } +
+            return easel.withPermit { listOf(ArtSlot.HERO, ArtSlot.GRID).flatMap { slot -> ArtMaker.Plain.entries.map { drawnOnce(ArtMaker.plain(color, it, slot), PLAIN, slot) } } +
                 listOf(ArtSlot.GRID, ArtSlot.HERO).flatMap { slot -> ArtMaker.Style.entries.map { drawnOnce(ArtMaker.draw(brand, slot, it), MADE, slot) } } +
                 drawnOnce(ArtMaker.nameLogo(brand, label, face, withMark = false), MADE) + drawnOnce(ArtMaker.nameLogo(brand, label, face, withMark = true), MADE) }
         }

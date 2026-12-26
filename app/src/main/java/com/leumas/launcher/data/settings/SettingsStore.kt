@@ -41,6 +41,9 @@ data class LauncherSettings(
     val nuvio: NuvioCopy = NuvioCopy(),
     /** Apps told by hand to have their logo over their banner, or not. */
     val bannerLogos: Map<String, Boolean> = emptyMap(),
+    /** The same for posters, and whether every other poster has it too. */
+    val posterLogos: Map<String, Boolean> = emptyMap(),
+    val logosOnPosters: Boolean = false,
     /** The bottom bar, from left to right. */
     val dock: List<DockItem> = DockItem.START,
     /** Search rows switched off, by name. */
@@ -101,6 +104,8 @@ class SettingsStore(private val context: Context) {
         val copy = stringPreferencesKey("nuvio_copy")
         val videoTopics = stringSetPreferencesKey("video_topics")
         val bannerLogos = stringPreferencesKey("banner_logos")
+        val posterLogos = stringPreferencesKey("poster_logos")
+        val logosOnPosters = booleanPreferencesKey("logos_on_posters")
         val dock = stringPreferencesKey("dock")
         val searchOff = stringSetPreferencesKey("search_off")
         val artSources = intPreferencesKey("art_sources")
@@ -142,6 +147,8 @@ class SettingsStore(private val context: Context) {
             nuvio = p[K.copy]?.let { runCatching { json.decodeFromString<NuvioCopy>(it) }.getOrNull() } ?: d.nuvio,
             videoTopics = p[K.videoTopics]?.mapNotNull { name -> VideoTopic.entries.firstOrNull { it.name == name } }?.toSet() ?: d.videoTopics,
             bannerLogos = p[K.bannerLogos]?.let { runCatching { json.decodeFromString<Map<String, Boolean>>(it) }.getOrNull() }.orEmpty(),
+            posterLogos = p[K.posterLogos]?.let { runCatching { json.decodeFromString<Map<String, Boolean>>(it) }.getOrNull() }.orEmpty(),
+            logosOnPosters = p[K.logosOnPosters] ?: false,
             dock = list<DockItem>(p[K.dock]).ifEmpty { d.dock },
             searchOff = p[K.searchOff].orEmpty(),
             artSources = p[K.artSources] ?: 0,
@@ -170,6 +177,8 @@ class SettingsStore(private val context: Context) {
             p[K.stamp] = s.nuvioBackupStamp
             p[K.videoTopics] = s.videoTopics.map { it.name }.toSet()
             p[K.bannerLogos] = json.encodeToString(s.bannerLogos)
+            p[K.posterLogos] = json.encodeToString(s.posterLogos)
+            p[K.logosOnPosters] = s.logosOnPosters
             p[K.dock] = json.encodeToString(s.dock)
             p[K.searchOff] = s.searchOff
             p[K.artSources] = s.artSources

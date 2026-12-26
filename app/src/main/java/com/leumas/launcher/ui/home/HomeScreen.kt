@@ -104,7 +104,7 @@ import kotlinx.coroutines.launch
 
 /** Laid out like Nuvio's own home: a full-width hero fading into black, carousels, a floating dock. [search] rises from the dock. */
 @Composable
-fun HomeScreen(state: HomeState, posture: Posture, actions: HomeActions, goHome: Flow<Unit>, active: Boolean, searching: Boolean = false, search: @Composable () -> Unit = {}) {
+fun HomeScreen(state: HomeState, posture: Posture, actions: HomeActions, goHome: Flow<Boolean>, active: Boolean, searching: Boolean = false, search: @Composable () -> Unit = {}) {
     if (!state.ready) return
     val list = rememberLazyListState()
     val scope = rememberCoroutineScope()
@@ -113,7 +113,7 @@ fun HomeScreen(state: HomeState, posture: Posture, actions: HomeActions, goHome:
     var stack by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(list) { snapshotFlow { list.isScrollInProgress }.collect { if (it) stack = null } }
     BackHandler(active && stack != null) { stack = null }
-    LaunchedEffect(Unit) { goHome.collect { dock.labels = true; stack = null; list.animateScrollToItem(0) } }
+    LaunchedEffect(Unit) { goHome.collect { atOnce -> dock.labels = true; stack = null; if (atOnce) list.scrollToItem(0) else list.animateScrollToItem(0) } }
     LaunchedEffect(searching) { if (searching) dock.labels = true }
     val insets = WindowInsets.navigationBars.asPaddingValues()
     val underDock = remember { HazeState() }

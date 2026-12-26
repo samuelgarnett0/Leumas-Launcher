@@ -67,6 +67,8 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -95,7 +97,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         messageQueue.trySend("That didn't work. The reason is in Settings, under Problems")
     }
     val messages = messageQueue.receiveAsFlow()
-    private val homePresses = Channel<Unit>(Channel.CONFLATED)
+    private val homePresses = Channel<Boolean>(Channel.CONFLATED)
     /** The home button, pressed while already home. */
     val goHome = homePresses.receiveAsFlow()
 
@@ -132,7 +134,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private data class Apps(val visible: List<HomeItem.App>, val binned: List<HomeItem.App>)
 
-    private val appCards = combine(installed, c.art.artwork, c.settings.settings.map { it.bannerLogos }.distinctUntilChanged()) { apps, art, logos ->
+    private val appCards = combine(installed, c.art.artwork, c.settings.settings.map { Triple(it.bannerLogos, it.posterLogos, it.logosOnPosters) }.distinctUntilChanged()) { apps, art, (logos, posterLogos, everyPoster) ->
         val byApp = art.groupBy { it.packageName }
         val cards = apps.map { (app, saved) ->
             val mine = byApp[app.packageName].orEmpty().associateBy { it.slot }
@@ -144,6 +146,13 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
                 // Banners made for the Play Store, and those drawn here, already show the brand.
                 logoOnBanner = logos[app.packageName] ?: (banner?.source != PlayStore.NAME && banner?.source != CoverArtRepository.MADE),
                 plainBanner = banner?.source == CoverArtRepository.PLAIN,
+                // A game's poster has its title in it, and one drawn here its symbol, so those wait to be asked.
+                logoOnPoster = posterLogos[app.packageName] ?: when (grid?.source) {
+                    null, "SteamGridDB", "Steam", CoverArtRepository.MADE -> false
+                    CoverArtRepository.PLAIN -> true
+                    else -> everyPoster
+                },
+                plainPoster = grid?.source == CoverArtRepository.PLAIN,
             )
         }
         // Most opened first; the rest stay in name order.
@@ -152,7 +161,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private val partners = combine(c.settings.settings, installed.map { list -> list.map { it.first.packageName } }.distinctUntilChanged()) { s, _ ->
         Triple(s, c.nuvio.packageFor(s.nuvioPackage), c.meeTube.packageFor(s.meeTubePackage))
-    }
+    }.flowOn(Dispatchers.Default).shareIn(viewModelScope, SharingStarted.Lazily, 1)
 
     val state: StateFlow<HomeState> = combine(
         appCards, media, partners, combine(stage, clock) { s, t -> s to t },
@@ -176,7 +185,8 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         }
         val current = all.firstOrNull { it.key == stage.key }
         base.copy(hero = hero, selected = current ?: hero.firstOrNull() ?: base.apps.firstOrNull(), picked = stage.byHand && current != null)
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), HomeState())
+        // Worked out away from the screen's own thread, and kept going while hidden so nothing starts over on the way back.
+    }.flowOn(Dispatchers.Default).stateIn(viewModelScope, SharingStarted.Lazily, HomeState())
 
     // ---- live TV browser
 
@@ -326,6 +336,16 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
 
     private var foreground: Job? = null
 
+    /** When each thing was last brought up to date. Hopping in and out of apps shouldn't fetch it all again. */
+    private val fetched = HashMap<String, Long>()
+    private suspend fun every(what: String, minutes: Int, fetch: suspend () -> Unit) {
+        val now = android.os.SystemClock.elapsedRealtime()
+        if (fetched[what]?.let { now - it < minutes * 60_000L } == true) return
+        fetch()
+        fetched[what] = now // not when it was cut short by leaving
+    }
+    private var hidden = false
+
     /** What MeeTube's videos are chosen from; nothing when no place shows them. */
     private val videoTaste = partners.flatMapLatest { (s, _, meeTube) ->
         if (meeTube == null || (s.rows.none { !it.hidden && it.kind == RowKind.VIDEOS } && HeroSource.VIDEOS !in s.hero)) flowOf(VideoTaste())
@@ -340,20 +360,24 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     /** While the home screen is showing: the clock ticks, scores and channels stay fresh. */
     fun onShown() {
         foreground?.cancel()
+        clock.value = System.currentTimeMillis()
         foreground = work.launch { supervisorScope {
-            launch { c.liveTv.refresh() }
+            delay(SETTLE) // home first, news after
+            hidden = false
+            launch { every("tv", 5) { c.liveTv.refresh() } }
             launch {
                 c.apps.refresh()
-                c.meeTube.refresh(partners.first().third)
+                // This wakes MeeTube itself.
+                partners.first().third.let { every("meetube $it", 15) { c.meeTube.refresh(it) } }
             }
             launch {
-                c.settings.settings.map { it.leagues to it.teams }.distinctUntilChanged().collectLatest { (leagues, teams) -> c.sports.refresh(leagues, teams) }
+                c.settings.settings.map { it.leagues to it.teams }.distinctUntilChanged().collectLatest { (leagues, teams) -> every("sport $leagues $teams", 2) { c.sports.refresh(leagues, teams) } }
             }
             launch {
                 videoTaste.collectLatest { taste ->
                     while (true) {
-                        c.uploads.refresh(taste)
-                        delay(30 * 60_000)
+                        every("videos ${taste.hashCode()}", 30) { c.uploads.refresh(taste) }
+                        delay(5 * 60_000)
                     }
                 }
             }
@@ -380,13 +404,15 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         c.releases.refresh(wanted, c.database.watching().observe().first().map { it.title })
 
     fun onHidden() {
+        hidden = true
         foreground?.cancel()
     }
 
     fun onHomePressed() {
         _overlay.value = Overlay.None
         _picker.value = null
-        homePresses.trySend(Unit)
+        // Coming back from an app it's already at the top; pressed at home, it glides there.
+        homePresses.trySend(hidden)
     }
 
     /** Back: closes whatever is open. A home screen itself has nothing behind it. */
@@ -428,6 +454,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
         if (_overlay.value == Overlay.Search && item !is HomeItem.App) _overlay.value = Overlay.None
         when (item) {
             is HomeItem.App -> {
+                if (item.packageName == s.nuvioPackage) fetched.remove("tv")
                 if (c.apps.launch(item.packageName)) _overlay.value = Overlay.None else say("${item.title} can't be opened")
             }
             is HomeItem.Channel -> {
@@ -452,6 +479,7 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     private fun nuvio(link: String?) {
+        fetched.remove("tv") // a backup may be saved while there
         val pkg = state.value.nuvioPackage ?: return say("Install Nuvio + IPTV, or choose the app in Settings")
         // Versions without this link still open, on their own home page.
         if ((link == null || !c.nuvio.open(pkg, link)) && !c.apps.launch(pkg)) say("Nuvio couldn't be opened")
@@ -523,12 +551,14 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             val slot = _picker.value?.slot
             val ok = try { save(p.app.packageName) } catch (e: IOException) { false } catch (e: RuntimeException) { if (e is CancellationException) throw e; false } catch (e: OutOfMemoryError) { false }
             // A new banner starts afresh, with or without the logo in the picture.
+            if (ok && slot == ArtSlot.GRID) c.settings.update { it.copy(posterLogos = it.posterLogos - p.app.packageName) }
             if (ok && slot == ArtSlot.HERO) c.settings.update { it.copy(bannerLogos = it.bannerLogos - p.app.packageName) }
             _picker.update { it?.copy(saving = null) }
             say(if (ok) "Artwork saved for ${p.app.title}" else "That picture couldn't be read")
         }
     }
 
+    fun logoOnPoster(app: HomeItem.App, on: Boolean) = saveSettings { it.copy(posterLogos = it.posterLogos + (app.packageName to on)) }
     fun logoOnBanner(app: HomeItem.App, on: Boolean) = saveSettings { it.copy(bannerLogos = it.bannerLogos + (app.packageName to on)) }
 
     fun resetArt() {
@@ -656,6 +686,9 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
             .map { it.packageName to it.title }
     }
 }
+
+/** Long enough for home to have slid into view. */
+private const val SETTLE = 900L
 
 /** Saves a copy whose shorter side is no more than [side]; null when it isn't a picture. */
 internal fun keepPicture(bytes: ByteArray, folder: java.io.File, side: Int): String? = try {

@@ -15,7 +15,7 @@ A home screen for the Galaxy Z Fold 8, in the style of Nuvio + IPTV, so going be
 ./gradlew assembleDebug
 ```
 
-The APK is `app/build/outputs/apk/debug/app-debug.apk`. It needs JDK 17 or later, and Android 12 or later on the phone.
+The APK is `app/build/outputs/apk/release/app-release.apk`, made with `./gradlew assembleRelease`. It needs JDK 17 or later, and Android 12 or later on the phone.
 
 > Debug APKs are signed by the machine that built them. If Android refuses an update, the last one came from a different machine: uninstall first. That clears your sorting and pinned artwork.
 

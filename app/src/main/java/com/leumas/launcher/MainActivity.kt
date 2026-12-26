@@ -58,6 +58,8 @@ class MainActivity : ComponentActivity(), SystemHooks {
                 }
             }
         }
+        // Listening throughout, as asking again on each return would redraw every widget just as home appears.
+        widgets.start()
         setContent {
             LeumasTheme {
                 LauncherRoot(viewModel, Posture.of(calculateWindowSizeClass(this), hinge), this)
@@ -67,15 +69,18 @@ class MainActivity : ComponentActivity(), SystemHooks {
 
     override fun onStart() {
         super.onStart()
-        widgets.start()
         isDefaultHome = getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_HOME)
         canSeeMedia = com.leumas.launcher.data.media.NowPlayingListener.isAllowed(this)
         viewModel.onShown()
     }
 
+    override fun onDestroy() {
+        widgets.stop()
+        super.onDestroy()
+    }
+
     override fun onStop() {
         viewModel.onHidden()
-        widgets.stop()
         super.onStop()
     }
 

@@ -142,6 +142,7 @@ fun ArtPickerSheet(picker: PickerState, state: HomeState, posture: Posture, vm: 
             )
             Chips {
                 ArtSlot.entries.forEach { slot -> Pill(slot.label, selected = picker.slot == slot) { vm.pickerSlot(slot) } }
+                if (picker.slot != ArtSlot.HERO && app.grid != null) Pill("Logo over poster", icon = if (app.logoOnPoster) Icons.Rounded.Check else null, selected = app.logoOnPoster) { vm.logoOnPoster(app, !app.logoOnPoster) }
                 if (picker.slot != ArtSlot.GRID && app.hero != null) Pill("Logo over banner", icon = if (app.logoOnBanner) Icons.Rounded.Check else null, selected = app.logoOnBanner) { vm.logoOnBanner(app, !app.logoOnBanner) }
                 Pill("Search the web", icon = Icons.Rounded.Language) { vm.webArt(true) }
                 Pill("From phone", icon = Icons.Rounded.Image) { photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }

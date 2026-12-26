@@ -88,10 +88,9 @@ object ArtMaker {
 
     enum class Plain { FLAT, SHADED, GLOW, DEEP, NIGHT }
 
-    /** A banner of nothing but the brand's colour, for the logo to sit on. */
-    fun plain(color: Int, style: Plain): Bitmap {
-        val w = 1920f
-        val h = 1080f
+    /** A banner or poster of nothing but the brand's colour, for the logo to sit on. */
+    fun plain(color: Int, style: Plain, slot: ArtSlot = ArtSlot.HERO): Bitmap {
+        val (w, h) = if (slot == ArtSlot.HERO) 1920f to 1080f else 1000f to 1500f
         val out = createBitmap(w.toInt(), h.toInt())
         val c = Canvas(out)
         val base = lively(color)

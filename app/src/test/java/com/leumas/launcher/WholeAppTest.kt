@@ -32,6 +32,7 @@ import androidx.compose.ui.test.swipeRight
 import androidx.lifecycle.ViewModelProvider
 import androidx.test.core.app.ActivityScenario
 import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import com.leumas.launcher.data.db.TvSourceEntity
 import com.leumas.launcher.data.db.ChannelEntity
@@ -195,6 +196,16 @@ class WholeAppTest {
         vm.pin(vm.picker.value!!.results.first { it.source == "Plain colour" })
         until { app().plainBanner && app().logoOnBanner }
         settle(); shoot("picker-banner-plain-$tag")
+        // The same for a poster.
+        vm.pickerSlot(com.leumas.launcher.data.db.ArtSlot.GRID)
+        vm.pin(vm.picker.value!!.results.first { it.source == com.leumas.launcher.data.art.CoverArtRepository.MADE && it.slot == com.leumas.launcher.data.db.ArtSlot.GRID })
+        until { app().grid != null && vm.picker.value!!.saving == null }
+        assertEquals(false, app().logoOnPoster)
+        vm.saveSettings { it.copy(logosOnPosters = true) } // it has the brand in it, so only its own switch counts
+        vm.logoOnPoster(app(), true); until { app().logoOnPoster }
+        vm.pin(vm.picker.value!!.results.first { it.source == "Plain colour" && it.slot == com.leumas.launcher.data.db.ArtSlot.GRID })
+        until { app().plainPoster && app().logoOnPoster }
+        settle(); shoot("picker-poster-plain-$tag")
         val before = app().logo
         vm.webArt(true); compose.waitForIdle()
         compose.onNodeWithText("Google Images").assertExists()
@@ -205,6 +216,23 @@ class WholeAppTest {
 
     @Test @Config(qualifiers = "w932dp-h704dp-land-420dpi") fun `artwork is picked, unfolded`() = picking("unfolded")
     @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `artwork is picked, folded`() = picking("folded")
+
+    @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `it starts with the apps it knew`() {
+        val app = ApplicationProvider.getApplicationContext<LauncherApp>()
+        // As Android leaves it after closing the launcher: a new process, and a phone that's slow to list its apps.
+        assertEquals(3, kotlinx.serialization.json.Json.parseToJsonElement(File(app.filesDir, "apps.json").readText()).let { it as kotlinx.serialization.json.JsonArray }.size)
+        val busy = mock(android.content.Context::class.java)
+        val slow = mock(LauncherApps::class.java)
+        `when`(slow.getActivityList(org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenAnswer { Thread.sleep(4_000); emptyList<LauncherActivityInfo>() }
+        `when`(busy.getSystemService(LauncherApps::class.java)).thenReturn(slow)
+        `when`(busy.filesDir).thenReturn(app.filesDir); `when`(busy.packageName).thenReturn(app.packageName); `when`(busy.packageManager).thenReturn(app.packageManager)
+        listOf("alpha", "bravo", "charlie").forEach { n -> shadowOf(app.packageManager).installPackage(android.content.pm.PackageInfo().apply { packageName = "test.$n"; applicationInfo = ApplicationInfo().apply { packageName = "test.$n"; enabled = true } }) }
+        val scope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO)
+        val again = com.leumas.launcher.data.apps.AppRepository(busy, app.container.database.apps(), scope)
+        val found = runBlocking { kotlinx.coroutines.withTimeout(3_000) { again.apps.first { it != null } } }
+        scope.coroutineContext[kotlinx.coroutines.Job]!!.cancel()
+        assertEquals(setOf("Alpha Video", "Bravo Game", "Charlie Notes"), found!!.map { it.first.label }.toSet())
+    }
 
     @Test @Config(qualifiers = "w475dp-h751dp-port-420dpi") fun `favourites and home choices are kept`() {
         val bravo = vm.state.value.apps.first { it.title == "Bravo Game" }

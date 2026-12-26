@@ -223,6 +223,16 @@ class ScreensTest {
         return File.createTempFile("logo", ".png").also { f -> f.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) } }.path
     }
 
+    @Test @Config(qualifiers = COVER) fun `logos sit on posters`() {
+        val plain = File.createTempFile("plain", ".png").also { f -> f.outputStream().use { ArtMaker.plain(0xFFD97757.toInt(), ArtMaker.Plain.FLAT, com.leumas.launcher.data.db.ArtSlot.GRID).compress(Bitmap.CompressFormat.PNG, 100, it) } }.path
+        val logo = logo()
+        val home = Samples.home(Samples.apps(sorted = true).mapIndexed { i, a -> a.copy(grid = if (i % 2 == 0) plain else art(2 * i), logo = logo, logoOnPoster = i != 3, plainPoster = i % 2 == 0) })
+        val state = home.copy(settings = home.settings.copy(folders = emptyList(), rows = listOf(RowKind.MEDIA, RowKind.GAMING, RowKind.DAILY).map { HomeRow(it, shape = CardShape.POSTER) }))
+        show(state) { HomeScreen(state, Posture(false), actions, emptyFlow(), true) }
+        compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(1)
+        shoot("posters")
+    }
+
     @Test @Config(qualifiers = COVER) fun `logos sit on banners`() {
         val logo = logo()
         val home = Samples.home(Samples.apps(sorted = true).mapIndexed { i, a -> a.copy(hero = art(if (i == 3) 1 else 2 * i), logo = logo.takeIf { i % 3 != 2 }, logoOnBanner = i != 1) })

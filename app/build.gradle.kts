@@ -16,13 +16,15 @@ android {
         applicationId = "com.leumas.launcher"
         minSdk = 31
         targetSdk = 36
-        versionCode = 11
-        versionName = "2.5.1"
+        versionCode = 12
+        versionName = "2.6.0"
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+            // The same key as the debug build, so either installs over the other. It isn't for a store.
+            signingConfig = signingConfigs.getByName("debug")
         }
     }
     compileOptions {

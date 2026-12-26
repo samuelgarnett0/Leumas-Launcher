@@ -28,6 +28,9 @@ sealed interface HomeItem {
         val logoOnBanner: Boolean = true,
         /** The banner is only a colour, and the logo is the design. */
         val plainBanner: Boolean = false,
+        /** The logo laid over the poster, and whether that poster is only a colour. */
+        val logoOnPoster: Boolean = false,
+        val plainPoster: Boolean = false,
     ) : HomeItem {
         override val key get() = "app:${app.packageName}"
         override val title get() = saved.customName ?: app.label

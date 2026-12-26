@@ -1,6 +1,10 @@
 <resources>
     <style name="Theme.Leumas" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowBackground">@color/ink</item>
+        <!-- No icon to sit through: home should simply be there. -->
+        <item name="android:windowSplashScreenBackground">@color/ink</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+        <item name="android:windowSplashScreenAnimationDuration">0</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLayoutInDisplayCutoutMode">always</item>

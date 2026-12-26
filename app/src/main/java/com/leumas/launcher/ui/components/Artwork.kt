@@ -60,9 +60,17 @@ fun PosterArt(app: HomeItem.App, modifier: Modifier = Modifier, caption: Boolean
     // The mesh is underneath real art too, so a card is never black while its picture loads.
     Box(modifier.mesh(accent)) {
         when {
-            app.grid != null -> AsyncImage(
-                artModel(app.grid), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter,
-            )
+            app.grid != null -> {
+                AsyncImage(artModel(app.grid), null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+                if (app.logoOnPoster) Box(
+                    // Darkest behind the logo, as on banners. A plain colour stays pure.
+                    if (app.plainPoster) Modifier.fillMaxSize() else Modifier.fillMaxSize().background(Brush.radialGradient(listOf(Color.Black.copy(alpha = 0.6f), Color.Black.copy(alpha = 0.18f)))),
+                    Alignment.Center,
+                ) {
+                    if (app.logo != null) AsyncImage(artModel(app.logo), null, Modifier.fillMaxWidth(0.76f).fillMaxHeight(0.36f), contentScale = ContentScale.Fit)
+                    else AsyncImage(AppIcon(app.packageName), null, Modifier.fillMaxWidth(0.44f).aspectRatio(1f).clip(RoundedCornerShape(14.dp)))
+                }
+            }
             app.logo != null -> Box(Modifier.fillMaxSize(), Alignment.Center) {
                 IconHaze(app)
                 LogoPlate(app, Modifier.fillMaxWidth(0.8f).fillMaxHeight(0.34f))
@@ -75,7 +83,7 @@ fun PosterArt(app: HomeItem.App, modifier: Modifier = Modifier, caption: Boolean
         // Bottom vignette, so the caption reads on any art.
         if (caption) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.55f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.82f))))
         if (caption) Box(Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(12.dp)) {
-            if (app.grid != null && app.logo != null && !app.gridHasTitle) {
+            if (app.grid != null && app.logo != null && !app.gridHasTitle && !app.logoOnPoster) {
                 LogoPlate(app, Modifier.fillMaxWidth(0.78f).size(width = 160.dp, height = 40.dp), Alignment.BottomStart)
             } else {
                 Text(app.title, style = MaterialTheme.typography.titleSmall, color = Color.White, maxLines = 2, overflow = TextOverflow.Ellipsis)

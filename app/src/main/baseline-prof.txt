@@ -1,0 +1,7 @@
+# Compiled ahead of time once installed, so home is quick from the start.
+HSPLcom/leumas/launcher/**->**(**)**
+Lcom/leumas/launcher/**;
+HSPLcoil3/**->**(**)**
+Lcoil3/**;
+HSPLdev/chrisbanes/haze/**->**(**)**
+Ldev/chrisbanes/haze/**;
