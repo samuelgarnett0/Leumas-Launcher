@@ -263,7 +263,7 @@ class WholeAppTest {
         try {
             val app = ApplicationProvider.getApplicationContext<LauncherApp>()
             // Only the site here, found from its front page.
-            vm.saveSettings { it.copy(newsOn = true, newsSites = emptyList(), newsTopics = emptySet(), newsTeams = false, hero = setOf(com.leumas.launcher.data.settings.HeroSource.NEWS)) }
+            vm.saveSettings { it.copy(newsOn = true, newsSites = emptyList(), newsTopics = emptySet(), newsTeams = false, heroSeconds = 0, hero = setOf(com.leumas.launcher.data.settings.HeroSource.NEWS)) }
             var added = false
             vm.addNewsSite("$base/") { added = true }
             until { added && vm.state.value.settings.newsSites.singleOrNull()?.name == "Local Paper" }
@@ -297,7 +297,7 @@ class WholeAppTest {
             compose.onAllNodes(androidx.compose.ui.test.isRoot()).onFirst().performTouchInput { swipe(percentOffset(0.2f, 0.3f), percentOffset(0.9f, 0.3f), 250) }
             compose.waitForIdle(); compose.onNodeWithContentDescription("Home").assertIsDisplayed()
             val usual = com.leumas.launcher.data.settings.LauncherSettings()
-            vm.saveSettings { it.copy(newsOn = true, newsSites = emptyList(), newsTopics = usual.newsTopics, newsTeams = true, hero = usual.hero) }
+            vm.saveSettings { it.copy(newsOn = true, newsSites = emptyList(), newsTopics = usual.newsTopics, newsTeams = true, hero = usual.hero, heroSeconds = usual.heroSeconds) }
             until { vm.state.value.settings.let { it.newsOn && it.newsSites.isEmpty() } }
         } finally { server.close() }
     }

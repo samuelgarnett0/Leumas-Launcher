@@ -110,7 +110,7 @@ private fun HomeSection(state: HomeState, system: SystemHooks, vm: LauncherViewM
         Pill("Bottom bar") { vm.show(Overlay.Dock) }
         Pill(if (state.unsorted > 0) "Sort ${state.unsorted} apps" else "App sorter") { vm.show(Overlay.Sorter) }
     }
-    Note("Hold any app for its artwork, category and favourite star. Hold the bottom bar to change its buttons. Swipe the top banner to move through it. Swipe right for the news.")
+    Note("Hold any app for its artwork, category and favourite star. Hold the bottom bar to change its buttons. Swipe the top banner to move through it. Swipe right for the news: on the banner or a row, only once it's at its start.")
 }
 
 @Composable

@@ -3,6 +3,10 @@ package com.leumas.launcher.ui.home
 import android.text.format.DateFormat
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.gestures.ScrollableDefaults
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -180,16 +184,16 @@ private fun HomePage(state: HomeState, posture: Posture, actions: HomeActions, g
 
 // ---- carousels
 
-/** Going back along a row stops at its start. Only a new pull from there brings in the news. */
+/** Going back along a row stops at its start. Only a new pull that begins there brings in the news. */
 private class StopAtStart(private val list: LazyListState) : NestedScrollConnection {
-    private var moving = false
     private var fromStart = true
-    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-        if (!moving) { moving = true; fromStart = !list.canScrollBackward }
-        return Offset.Zero
+    /** Asked at each touch, as the row may still be gliding from the last one. */
+    fun touched() { fromStart = !list.canScrollBackward }
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (consumed.x != 0f) fromStart = false
+        return if (fromStart) Offset.Zero else Offset(available.x, 0f)
     }
-    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource) = if (fromStart) Offset.Zero else Offset(available.x, 0f)
-    override suspend fun onPostFling(consumed: Velocity, available: Velocity): Velocity { moving = false; return if (fromStart) Velocity.Zero else Velocity(available.x, 0f) }
+    override suspend fun onPostFling(consumed: Velocity, available: Velocity) = if (fromStart) Velocity.Zero else Velocity(available.x, 0f)
 }
 
 /** One carousel. */
@@ -219,6 +223,7 @@ private fun rowsFor(state: HomeState, actions: HomeActions): List<Shelf> = state
     fun shortcuts(vararg which: MeeTubeConnector.Shortcut) =
         if (state.meeTubePackage == null) emptyList() else which.map { it.label to { actions.openMeeTube(it) } }
     val edit = { actions.show(Overlay.Row(row.id)) }
+    val nuvio = state.nuvioPackage?.let { pkg -> { actions.openApp(pkg) } }
     when (row.kind) {
         RowKind.FAVOURITES -> Shelf(row, appCards(row, state))
         RowKind.CONTINUE -> Shelf(row, state.watching.take(6) + state.recents, if (state.watching.isEmpty() && row.name.isBlank()) "Recently Opened" else row.title)
@@ -226,13 +231,14 @@ private fun rowsFor(state: HomeState, actions: HomeActions): List<Shelf> = state
             Shelf(row, appCards(row, state), more = { actions.show(Overlay.Drawer(category)) })
         RowKind.SPORT -> Shelf(row, state.games, more = actions::openSports.takeIf { state.nuvioPackage != null })
         RowKind.TV -> Shelf(row, state.channels, more = { actions.show(Overlay.LiveTv) })
-        RowKind.NEW_RELEASES -> Shelf(row, state.releases)
-        RowKind.TOP_SHOWS -> Shelf(row, state.topShows, ranked = true)
-        RowKind.TOP_FILMS -> Shelf(row, state.topFilms, ranked = true)
+        RowKind.NEW_RELEASES -> Shelf(row, state.releases, more = nuvio)
+        RowKind.TOP_SHOWS -> Shelf(row, state.topShows, ranked = true, more = nuvio)
+        RowKind.TOP_FILMS -> Shelf(row, state.topFilms, ranked = true, more = nuvio)
         RowKind.VIDEOS -> Shelf(
             row, state.videos, tiles = shortcuts(MeeTubeConnector.Shortcut.SUBSCRIPTIONS, MeeTubeConnector.Shortcut.SHORTS, MeeTubeConnector.Shortcut.SEARCH),
+            more = state.meeTubePackage?.let { pkg -> { actions.openApp(pkg) } },
         )
-        RowKind.MUSIC -> Shelf(row, state.music, tiles = shortcuts(MeeTubeConnector.Shortcut.MEETUNE))
+        RowKind.MUSIC -> Shelf(row, state.music, tiles = shortcuts(MeeTubeConnector.Shortcut.MEETUNE), more = state.meeTubePackage?.let { { actions.openMeeTube(MeeTubeConnector.Shortcut.MEETUNE) } })
         RowKind.APPS -> appCards(row, state)
             .let { Shelf(row, it, tiles = if (it.isEmpty()) listOf("Add apps" to edit) else emptyList(), more = edit) }
         RowKind.CHANNELS -> row.groups.flatMap { state.groupChannels[it].orEmpty() }
@@ -241,7 +247,7 @@ private fun rowsFor(state: HomeState, actions: HomeActions): List<Shelf> = state
     }
 }.filter { it.items.isNotEmpty() || it.tiles.isNotEmpty() }
     // One channel can be in two of a row's groups.
-    .map { Shelf(it.row, it.items.distinctBy(HomeItem::key), it.title, it.ranked, it.tiles, it.more) }
+    .map { Shelf(it.row, it.items.distinctBy(HomeItem::key), it.title, it.ranked, it.tiles, state.opens(it.row)?.let { app -> { actions.open(app) } } ?: it.more) }
 
 @Composable
 private fun ShelfRow(shelf: Shelf, state: HomeState, side: Dp, actions: HomeActions, stack: String?, onStack: (String) -> Unit, modifier: Modifier) {
@@ -276,8 +282,9 @@ private fun ShelfRow(shelf: Shelf, state: HomeState, side: Dp, actions: HomeActi
                 was = -1
             }
         }
+        val stop = remember(list) { StopAtStart(list) }
         LazyRow(
-            Modifier.nestedScroll(remember(list) { StopAtStart(list) }), state = list, contentPadding = PaddingValues(start = side, end = side, top = 6.dp), 
+            Modifier.nestedScroll(stop).pointerInput(stop) { awaitEachGesture { awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial); stop.touched() } }, state = list, contentPadding = PaddingValues(start = side, end = side, top = 6.dp), 
             // An open stack is one very wide item, which snapping would never let you rest inside.
             flingBehavior = if (at >= 0) ScrollableDefaults.flingBehavior() else rememberSnapFlingBehavior(list, SnapPosition.Start),
             horizontalArrangement = Arrangement.spacedBy(if (row.kind == RowKind.CONTINUE) 16.dp else 10.dp),

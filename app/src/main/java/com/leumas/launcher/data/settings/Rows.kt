@@ -58,6 +58,8 @@ data class HomeRow(
     val names: CardNames = CardNames.ALWAYS,
     /** On the card itself, over its lower edge, instead of under it. */
     val nameOnCard: Boolean = false,
+    /** The app its name opens, if one was chosen instead of the usual place. */
+    val opens: String = "",
 ) {
     val title get() = name.ifBlank { groups.singleOrNull() ?: kind.label }
 

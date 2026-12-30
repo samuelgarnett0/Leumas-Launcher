@@ -83,6 +83,7 @@ fun RowScreen(id: String, state: HomeState, posture: Posture, system: SystemHook
         OverlayBar(row.title, vm::back, Modifier.padding(horizontal = side))
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(side, 0.dp, side, 32.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item { LookSection(row, state, vm) }
+            item { OpensSection(row, state, vm) }
             if (row.kind.isApps) item {
                 Section("Folders", "A folder is one card that opens to show apps, films and series.") {
                     Pills {
@@ -146,6 +147,39 @@ private fun LookSection(row: HomeRow, state: HomeState, vm: LauncherViewModel) =
         Pill("Move row up", icon = Icons.Rounded.KeyboardArrowUp, enabled = at > 0) { vm.moveRow(row.id, -1) }
         Pill("Move row down", icon = Icons.Rounded.KeyboardArrowDown, enabled = at < state.settings.rows.lastIndex) { vm.moveRow(row.id, 1) }
         if (row.kind.custom) Pill("Delete row", icon = Icons.Rounded.Delete) { vm.deleteRow(row) }
+    }
+}
+
+/** Where a tap on the row's name goes. */
+@Composable
+private fun OpensSection(row: HomeRow, state: HomeState, vm: LauncherViewModel) {
+    val chosen = state.opens(row)
+    var choosing by remember(row.id) { mutableStateOf(false) }
+    var query by remember(row.id) { mutableStateOf("") }
+    val usual = when (row.kind) {
+        RowKind.VIDEOS -> "MeeTube"
+        RowKind.MUSIC -> "MeeTube's music"
+        RowKind.SPORT -> "Nuvio's sports"
+        RowKind.NEW_RELEASES, RowKind.TOP_SHOWS, RowKind.TOP_FILMS -> "Nuvio"
+        RowKind.TV -> "Live TV"
+        RowKind.MEDIA, RowKind.GAMING, RowKind.DAILY, RowKind.TOOLS -> "All its apps"
+        RowKind.APPS, RowKind.CHANNELS, RowKind.WIDGETS -> "This page"
+        RowKind.FAVOURITES, RowKind.CONTINUE -> "Nothing"
+    }
+    Section("Tapping its name opens", "Its own app or page, or any app you choose.") {
+        Pills {
+            Pill(usual, selected = chosen == null) { choosing = false; vm.editRow(row.id) { it.copy(opens = "") } }
+            if (chosen != null) Pill(chosen.title, selected = true) { choosing = !choosing }
+            Pill(if (chosen == null) "Choose an app" else "Another app") { choosing = !choosing }
+        }
+        if (choosing) {
+            GlassField(query, { query = it }, "Find an app")
+            Pills {
+                state.apps.filter { it.packageName != row.opens && it.title.contains(query.trim(), true) }.sortedBy { it.title.lowercase() }.forEach { app ->
+                    Pill(app.title) { choosing = false; query = ""; vm.editRow(row.id) { it.copy(opens = app.packageName) } }
+                }
+            }
+        }
     }
 }
 

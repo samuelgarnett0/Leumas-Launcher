@@ -30,6 +30,7 @@ Then open **Settings › Make it my home screen**.
 5. **Continue watching.** Allow notification access in Settings. The launcher reads only what a media player says is playing, and keeps it on the phone.
 
 6. **Rows.** Hold a row's title, or open Settings › Rows, to rename, move, hide or resize it, or to switch its cards between poster, wide and square. **Add widgets** and **Add a row of apps** make your own rows. To put things in order, drag the handles or use the arrows: rows in Settings › Rows, and a row's cards on its own page.
+   Tapping a row's name opens where it comes from: MeeTube, its music, Nuvio or its sports. A row's page can choose any other app.
 7. **Folders.** One card that opens to show apps, films and series. Add one from a row's page, or hold an app and choose Folder. The card can show the apps' icons, a **binder** of their overlapping cards, one app's picture, or your own from the web or the phone. Tap a binder and its cards slide out into the row; tap another, scroll up or down, or press Back and they stack again. The folder's page sets how many cards a closed binder shows and how far they poke out. Common genres are built in. For one service, such as Netflix, paste the link of an add-on that lists it.
 8. **Names.** Hold an app and choose Rename. An empty name brings the original back.
 9. **MeeTube.** MeeTube Music fills itself. MeeTube doesn't share its Recommended page or your subscriptions, so the MeeTube row makes its own: new videos from channels you watch (once notification access is allowed), football clubs you follow, channels you add, and subjects you choose in Settings.
@@ -41,7 +42,7 @@ Then open **Settings › Make it my home screen**.
 
 ### News
 
-Pull home to the right, or tap a News button on the bottom bar. **For you** puts new stories first, in an order learnt from what you open and finish, and mixes papers and subjects so nothing takes over. The top banner shows a few of them too. A story's menu has **Save**, **More like this**, **Less like this** and **Hide** for its paper.
+Pull home to the right, or tap a News button on the bottom bar. On the top banner or a row, swiping right goes back through it first, and brings in the news only from its start. **For you** puts new stories first, in an order learnt from what you open and finish, and mixes papers and subjects so nothing takes over. The top banner shows a few of them too. A story's menu has **Save**, **More like this**, **Less like this** and **Hide** for its paper.
 
 Stories come from the papers' own public feeds. Settings › News chooses sections, follows people, places, shows or your teams (searched for by name on Bing News), and adds any website that has a feed. What you read is remembered only on the phone, and **Forget what I've read** clears it.
 

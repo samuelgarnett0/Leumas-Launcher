@@ -126,8 +126,9 @@ fun Hero(state: HomeState, height: Dp, large: Boolean, active: Boolean, actions:
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         var moved = 0f
-                        // With news to the left, a swipe to the right isn't taken, so it pulls that page in.
-                        val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over -> if (!newsBeside || over < 0) { change.consume(); moved = over } } ?: return@awaitEachGesture
+                        // At its first item with news to the left, a swipe to the right isn't taken, so it pulls that page in.
+                        val atSide = newsBeside && latest.hero.let { h -> h.size < 2 || h.first().key == latest.selected?.key }
+                        val drag = awaitHorizontalTouchSlopOrCancellation(down.id) { change, over -> if (!atSide || over < 0) { change.consume(); moved = over } } ?: return@awaitEachGesture
                         touched = true
                         try {
                             if (horizontalDrag(drag.id) { moved += it.positionChange().x; it.consume() } && kotlin.math.abs(moved) > 48.dp.toPx()) actions.step(if (moved < 0) 1 else -1)

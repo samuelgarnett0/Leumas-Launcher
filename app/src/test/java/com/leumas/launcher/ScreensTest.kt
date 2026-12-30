@@ -125,12 +125,13 @@ class ScreensTest {
     }
 
     /** This very moment, mid-movement. */
-    private fun still(name: String) {
+    private fun still(name: String): Bitmap {
         val view = compose.activity.window.decorView
         val bitmap = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         PixelCopy.request(compose.activity.window, bitmap, { assertEquals(PixelCopy.SUCCESS, it) }, Handler(Looper.getMainLooper()))
         org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle()
         File("build/screens/$name.png").apply { parentFile!!.mkdirs() }.outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        return bitmap
     }
 
     private fun shoot(name: String) {
@@ -252,6 +253,56 @@ class ScreensTest {
     @Test @Config(qualifiers = INNER) fun `the news page, unfolded`() = newsPage("unfolded", true)
     @Test @Config(qualifiers = COVER) fun `the news page, folded`() = newsPage("folded", false)
 
+    /** What's drawn right after a change of section must be what's there once everything has settled. */
+    private fun cleanSwitch(unfolded: Boolean) {
+        // As with real papers, a good few stories are in both sections, so they'd have a place to move from and to.
+        val all = List(80) { i ->
+            val topics = when (i % 4) { 0 -> setOf("TECH"); 1 -> setOf("GAMING"); 2 -> setOf("TECH", "GAMING"); else -> setOf("HEADLINES") }
+            com.leumas.launcher.data.news.Article("https://x/$i", "Story $i " + "with a longer name ".repeat(i * 7 % 5), picture = "none:$i".takeIf { i % 3 != 0 }, source = topics.joinToString(), at = 1_798_142_400_000L, topics = topics)
+        }
+        val state = com.leumas.launcher.ui.news.NewsState(com.leumas.launcher.data.news.NewsRepository.Paper(all, all, 1), com.leumas.launcher.data.news.NewsTaste())
+        show(Samples.home()) { com.leumas.launcher.ui.news.NewsPage(state, 1_798_142_500_000L, unfolded, newsActions) { } }
+        compose.waitForIdle()
+        val page = compose.onAllNodes(androidx.compose.ui.test.isRoot()).onFirst()
+        fun picture(name: String) = still(name).let { b -> val top = b.height / 4; IntArray(b.width * (b.height - top)).also { b.getPixels(it, 0, b.width, 0, top, b.width, b.height - top) } }
+        val wrong = ArrayList<String>()
+        listOf(0L, 60L, 200L, 500L).forEach { glide ->
+            listOf("Tech", "Gaming", "For you").forEach { to ->
+                compose.mainClock.autoAdvance = false
+                page.performTouchInput { swipe(percentOffset(0.5f, 0.9f), percentOffset(0.5f, 0.4f), 80) }
+                compose.mainClock.advanceTimeBy(glide)
+                compose.onAllNodes(androidx.compose.ui.test.hasText(to)).onFirst().performClick()
+                compose.mainClock.advanceTimeBy(100)
+                val soon = picture("switch-${if (unfolded) "un" else ""}folded-$glide-$to")
+                compose.mainClock.advanceTimeBy(3_000); compose.mainClock.autoAdvance = true; compose.waitForIdle()
+                val settled = picture("switch-${if (unfolded) "un" else ""}folded-settled")
+                val off = soon.indices.count { soon[it] != settled[it] }
+                if (off > soon.size / 200) wrong += "$to after $glide ms: $off of ${soon.size}"
+            }
+        }
+        assertEquals("drawn differently from how it settles", emptyList<String>(), wrong)
+    }
+    @Test @Config(qualifiers = COVER) fun `changing section while the news still moves is clean, folded`() = cleanSwitch(false)
+    @Test @Config(qualifiers = INNER) fun `changing section while the news still moves is clean, unfolded`() = cleanSwitch(true)
+
+    @Test @Config(qualifiers = COVER) fun `changing category while all apps still moves is clean`() {
+        val cats = com.leumas.launcher.data.db.Category.entries
+        val state = Samples.home(List(60) { i -> Samples.app("App ${i + 10}", cats[i % cats.size], 0xFF000000 + i * 0x040302L, sorted = true) })
+        show(state) { DrawerScreen(state, Posture(false), actions) }
+        compose.waitForIdle()
+        val page = compose.onAllNodes(androidx.compose.ui.test.isRoot()).onFirst()
+        fun picture(name: String) = still(name).let { b -> val top = b.height / 3; IntArray(b.width * (b.height - top)).also { b.getPixels(it, 0, b.width, 0, top, b.width, b.height - top) } }
+        compose.mainClock.autoAdvance = false
+        page.performTouchInput { swipe(percentOffset(0.5f, 0.9f), percentOffset(0.5f, 0.6f), 80) }
+        compose.onAllNodes(androidx.compose.ui.test.hasText(cats[1].label)).onFirst().performClick()
+        compose.mainClock.advanceTimeBy(100)
+        val soon = picture("switch-apps")
+        compose.mainClock.advanceTimeBy(3_000); compose.mainClock.autoAdvance = true; compose.waitForIdle()
+        val settled = picture("switch-apps-settled")
+        val off = soon.indices.count { soon[it] != settled[it] }
+        assertTrue("$off of ${soon.size}", off < soon.size / 200)
+    }
+
     private fun reader(tag: String) {
         val text = "The council said on Tuesday that the work, which began in spring, would carry on through the winter, and that residents had been told what to expect."
         fun words(kind: com.leumas.launcher.data.news.Block.Kind, words: String, n: Int = 0) = com.leumas.launcher.data.news.Block.Text(kind, listOf(com.leumas.launcher.data.news.Span(words), com.leumas.launcher.data.news.Span(" More here", link = "https://x")).take(if (n == 1) 2 else 1), n)
@@ -276,9 +327,50 @@ class ScreensTest {
         fun atHome() = compose.onAllNodes(androidx.compose.ui.test.hasContentDescription("Home")).fetchSemanticsNodes().isNotEmpty()
         drag(0.7f, 0.4f); drag(0.05f, 0.95f)
         assertTrue(atHome())
+        // Swiped on and back in a hurry, before it has stopped gliding, and there and back without letting go.
+        compose.mainClock.autoAdvance = false
+        page.performTouchInput { swipe(percentOffset(0.8f, 0.72f), percentOffset(0.3f, 0.72f), 80) }; compose.mainClock.advanceTimeBy(48)
+        page.performTouchInput { swipe(percentOffset(0.05f, 0.72f), percentOffset(0.95f, 0.72f), 120) }
+        compose.mainClock.autoAdvance = true; compose.waitForIdle()
+        assertTrue(atHome())
+        page.performTouchInput { down(percentOffset(0.6f, 0.72f)); listOf(0.5f, 0.35f, 0.5f, 0.7f, 0.9f, 0.98f).forEach { moveTo(percentOffset(it, 0.72f)) }; up() }; compose.waitForIdle()
+        assertTrue(atHome())
         drag(0.1f, 0.9f)
         compose.onNodeWithText("The news").assertIsDisplayed()
         assertTrue(!atHome())
+    }
+
+    @Test @Config(qualifiers = COVER) fun `the hero goes back through its items before it gives way to the news`() {
+        val home = Samples.home()
+        var state by androidx.compose.runtime.mutableStateOf(home.copy(selected = home.hero[1], settings = home.settings.copy(heroSeconds = 0)))
+        show(state) { HomeScreen(state, Posture(false), actions, emptyFlow(), true, news = { androidx.compose.material3.Text("The news") }) }
+        val page = compose.onAllNodes(androidx.compose.ui.test.isRoot()).onFirst()
+        fun drag(from: Float, to: Float) { page.performTouchInput { swipe(percentOffset(from, 0.2f), percentOffset(to, 0.2f), 200) }; compose.waitForIdle() }
+        drag(0.1f, 0.9f)
+        assertEquals(listOf(-1), steps); compose.onAllNodes(androidx.compose.ui.test.hasText("The news")).fetchSemanticsNodes().let { assertTrue(it.isEmpty()) }
+        state = state.copy(selected = home.hero[0]); compose.waitForIdle()
+        drag(0.9f, 0.1f); assertEquals(listOf(-1, 1), steps)
+        drag(0.1f, 0.9f)
+        compose.onNodeWithText("The news").assertIsDisplayed(); assertEquals(2, steps.size)
+    }
+
+    @Test @Config(qualifiers = COVER) fun `a row's name opens its app`() {
+        val went = ArrayList<String>()
+        val going = object : HomeActions by actions {
+            override fun openApp(pkg: String) { went += pkg }
+            override fun openMeeTube(shortcut: MeeTubeConnector.Shortcut) { went += shortcut.name }
+            override fun openSports() { went += "sports" }
+            override fun open(item: HomeItem) { went += item.key }
+        }
+        val home = Samples.home()
+        val rows = listOf(RowKind.VIDEOS, RowKind.MUSIC, RowKind.SPORT, RowKind.TOP_SHOWS).map { HomeRow(it) } + HomeRow(RowKind.GAMING, opens = "test.maps") + HomeRow(RowKind.NEW_RELEASES, opens = "test.gone")
+        val state = home.copy(settings = home.settings.copy(rows = rows, heroSeconds = 0))
+        show(state) { HomeScreen(state, Posture(false), going, emptyFlow(), true) }
+        rows.forEachIndexed { i, row ->
+            compose.onAllNodes(hasScrollToIndexAction()).onFirst().performScrollToIndex(i + 1); compose.waitForIdle()
+            compose.onAllNodes(androidx.compose.ui.test.hasText(row.title)).onFirst().performClick(); compose.waitForIdle()
+        }
+        assertEquals(listOf("test.meetube", "MEETUNE", "sports", "test.nuvio", "app:test.maps", "test.nuvio"), went)
     }
 
     @Test @Config(qualifiers = COVER) fun `a story in the hero`() {

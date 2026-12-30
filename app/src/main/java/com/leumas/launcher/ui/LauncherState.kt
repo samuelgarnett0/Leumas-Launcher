@@ -131,6 +131,8 @@ data class HomeState(
     val nuvioPackage: String? = null,
     val meeTubePackage: String? = null,
 ) {
+    /** The app chosen for a row's name, while it's installed. */
+    fun opens(row: com.leumas.launcher.data.settings.HomeRow): HomeItem.App? = row.opens.takeIf { it.isNotBlank() }?.let { pkg -> (apps + binned).firstOrNull { it.packageName == pkg } }
     val favourites: List<HomeItem.App> get() = apps.filter { it.saved.favourite }
     val unsorted: Int get() = apps.count { !it.saved.triaged || !it.saved.categorised }
 }
@@ -181,6 +183,7 @@ interface HomeActions {
     fun menu(app: HomeItem.App)
     fun show(overlay: Overlay)
     fun openSports()
+    fun openApp(pkg: String) = Unit
     fun widgetView(context: android.content.Context, spot: com.leumas.launcher.data.settings.WidgetSpot): com.leumas.launcher.data.apps.HoldableView? = null
     fun openMeeTube(shortcut: com.leumas.launcher.data.media.MeeTubeConnector.Shortcut)
 }

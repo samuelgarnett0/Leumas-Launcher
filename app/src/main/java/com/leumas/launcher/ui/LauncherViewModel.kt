@@ -508,6 +508,10 @@ class LauncherViewModel(application: Application) : AndroidViewModel(application
     }
 
     override fun openSports() = nuvio(c.nuvio.sports())
+    override fun openApp(pkg: String) {
+        if (pkg == state.value.nuvioPackage) fetched.remove("tv")
+        if (!c.apps.launch(pkg)) say("That app can't be opened")
+    }
 
     override fun openMeeTube(shortcut: MeeTubeConnector.Shortcut) {
         val pkg = state.value.meeTubePackage ?: return say("MeeTube isn't installed")

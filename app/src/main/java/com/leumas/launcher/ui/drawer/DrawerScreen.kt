@@ -60,7 +60,8 @@ fun DrawerScreen(state: HomeState, posture: Posture, actions: HomeActions, start
             items(Category.entries) { c -> Pill(c.label, selected = category == c) { category = c } }
         }
         if (shown.isEmpty()) CentredNote("No apps found", "Binned apps are kept in Settings, under Bin.")
-        LazyVerticalGrid(
+        // Each category is a list of its own, so changing it mid-scroll can't slide covers over each other.
+        androidx.compose.runtime.key(category) { LazyVerticalGrid(
             if (posture.unfolded) GridCells.Adaptive(138.dp) else GridCells.Adaptive(104.dp), Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = side, end = side, top = 6.dp, bottom = 28.dp),
             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -68,6 +69,6 @@ fun DrawerScreen(state: HomeState, posture: Posture, actions: HomeActions, start
             items(shown, key = { it.key }) { app ->
                 PosterCard(app, false, { actions.open(app) }, { actions.menu(app) }, Modifier.fillMaxWidth().animateItem())
             }
-        }
+        } }
     }
 }

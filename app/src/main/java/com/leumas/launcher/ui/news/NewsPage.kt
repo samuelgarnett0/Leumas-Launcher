@@ -36,8 +36,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -109,8 +109,6 @@ fun NewsPage(state: NewsState, now: Long, unfolded: Boolean, actions: NewsAction
     }.filter { chosen == SAVED || it.link !in gone && it.source !in state.hidden }
     val read = remember(state.taste.read) { state.taste.read.toSet() }
     val saved = remember(state.taste.saved) { state.taste.saved.map { it.link }.toSet() }
-    val list = rememberLazyStaggeredGridState()
-    LaunchedEffect(chosen) { list.scrollToItem(0) }
 
     Column(Modifier.fillMaxSize().background(Color.Black).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().padding(start = side, end = side, top = 12.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
@@ -122,8 +120,10 @@ fun NewsPage(state: NewsState, now: Long, unfolded: Boolean, actions: NewsAction
             items(tabs, key = { it.first }) { (id, label) -> Pill(label, selected = id == chosen) { tab = id } }
         }
         PullToRefreshBox(state.loading && state.paper.all.isNotEmpty(), actions::refreshNews, Modifier.fillMaxSize()) {
-            LazyVerticalStaggeredGrid(
-                StaggeredGridCells.Fixed(if (unfolded) 2 else 1), Modifier.fillMaxSize(), list,
+            // A list of its own for each section, so one that's still gliding stops there and the next starts at its top.
+            // Stories don't slide to new places either: with this many moving at once they'd be drawn over each other.
+            key(chosen) { LazyVerticalStaggeredGrid(
+                StaggeredGridCells.Fixed(if (unfolded) 2 else 1), Modifier.fillMaxSize(), rememberLazyStaggeredGridState(),
                 contentPadding = PaddingValues(side, 0.dp, side, WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding() + 28.dp),
                 horizontalArrangement = Arrangement.spacedBy(18.dp), verticalItemSpacing = 18.dp,
             ) {
@@ -136,9 +136,9 @@ fun NewsPage(state: NewsState, now: Long, unfolded: Boolean, actions: NewsAction
                     }
                 }
                 itemsIndexed(shown, key = { _, it -> it.link }) { i, article ->
-                    Story(article, now, large = article.picture != null && (unfolded || i % 5 == 0), article.link in read, article.link in saved, actions, Modifier.animateItem())
+                    Story(article, now, large = article.picture != null && (unfolded || i % 5 == 0), article.link in read, article.link in saved, actions, Modifier)
                 }
-            }
+            } }
         }
     }
 }
